@@ -24,8 +24,9 @@ out=$(./bin/client --host 127.0.0.1 --port "$port" --stress --threads 100 --requ
 printf '%s\n' "$out"
 grep -q 'connections=100 completed=100' <<<"$out"
 grep -q 'success=50 sold_out=50 other=0' <<<"$out"
-audit=$( { printf 'query 2\nseats 2\n'; for i in $(seq 0 99); do printf 'my %u\n' "$((100000+i))"; done; printf 'quit\n'; } | ./bin/client --host 127.0.0.1 --port "$port" --interactive)
+audit=$( { printf 'query 2\nzones 2\nseats 2\n'; for i in $(seq 0 99); do printf 'my %u\n' "$((100000+i))"; done; printf 'quit\n'; } | ./bin/client --host 127.0.0.1 --port "$port" --interactive)
 grep -q 'available=0 sold=50' <<<"$audit"
+[[ $(grep -c 'available=0 price=' <<<"$audit") -eq 4 ]]
 booking_count=$(grep -c 'booking=' <<<"$audit")
 [[ "$booking_count" == 50 ]]
 seat_count=$(grep 'Seats for concert:' <<<"$audit" | grep -oE '[0-9]+:X' | wc -l)
@@ -34,8 +35,8 @@ duplicates=$(grep 'booking=' <<<"$audit" | sed 's/.* seats=//' | tr ',' '\n' | s
 [[ -z "$duplicates" ]]
 ./bin/test_timeout 127.0.0.1 "$port"
 interactive_out=$( { sleep 6; printf 'list\nquit\n'; } | ./bin/client --host 127.0.0.1 --port "$port" --interactive)
-grep -q 'Reconnected after idle timeout' <<<"$interactive_out"
 grep -q 'BLACKPINK Concert' <<<"$interactive_out"
+! grep -q 'Reconnected after idle timeout' <<<"$interactive_out"
 stop_server
 start_server
 ./bin/client --host 127.0.0.1 --port "$port" --stress --threads 1 --requests 1 --scenario query --concert 2

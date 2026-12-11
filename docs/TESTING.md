@@ -8,9 +8,11 @@ make test
 make benchmark
 ```
 
-`make test` checks CRC32 and integer encoding, a deliberately byte-fragmented TCP frame, booking all-or-nothing behavior, ownership checks, cancellation idempotency, and a 100-thread race for 50 tickets. The concurrency test writes per-request measurements to `results/concurrency_100.csv`. `make benchmark` runs a 500-client booking race and 100×10 query workload and writes separate CSV files.
+The measured results below are historical. The user verified zone-aware booking on the Debian VM. The later interactive-idle, menu recovery, and dashboard zone-summary changes still need a fresh `make clean && make test` run before being treated as regression evidence. The unit coverage includes zone-specific capacity, price, seat allocation, and cancellation; the idle test confirms a heartbeat still works after six seconds without input.
 
-Measured on Debian 13, Linux 6.12.113 x86_64, GCC 14.2, 4 vCPU and 7.8 GiB RAM (2026-12-11). `make clean && make` completed without compiler warnings. `make test` passed CRC32 known-vector and corrupt-frame rejection, network byte order, byte-fragmented framing, booking and idempotent cancellation unit tests, a 100-connection race, unique seat audit, idle timeout, interactive reconnection after six seconds idle, graceful shutdown and same-port restart.
+`make test` checks CRC32 and integer encoding, a deliberately byte-fragmented TCP frame, booking all-or-nothing behavior, ownership checks, cancellation idempotency, a six-second interactive idle heartbeat, and a 100-thread race for 50 tickets. The concurrency test writes per-request measurements to `results/concurrency_100.csv`. `make benchmark` runs a 500-client booking race and 100×10 query workload and writes separate CSV files.
+
+Historical baseline measured on Debian 13, Linux 6.12.113 x86_64, GCC 14.2, 4 vCPU and 7.8 GiB RAM (2026-12-11). At that revision, `make clean && make` completed without compiler warnings and the then-current test suite passed. Those measurements predate the current protocol and UX changes and must not be attributed to this revision.
 
 | Run | Result | Verification | Evidence |
 |---|---|---|---|

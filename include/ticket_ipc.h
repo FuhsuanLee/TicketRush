@@ -11,17 +11,28 @@
 #define TR_MAX_BOOKINGS 8192
 #define TR_MAX_BOOKING_QTY 10
 #define TR_NAME_LEN 64
+#define TR_ZONE_NAME_LEN 24
+
+typedef struct {
+    uint16_t id;
+    uint32_t capacity, available;
+    uint64_t price;
+    char name[TR_ZONE_NAME_LEN];
+} tr_zone;
 
 typedef struct {
     uint32_t id, capacity, available;
     uint64_t price;
     char name[TR_NAME_LEN];
+    tr_zone zones[TR_ZONE_COUNT];
+    uint16_t seat_zone[TR_MAX_SEATS];
     uint64_t seat_booking[TR_MAX_SEATS];
 } tr_concert;
 
 typedef struct {
     uint64_t id;
     uint32_t user_id, concert_id;
+    uint16_t zone_id;
     uint16_t quantity;
     uint32_t seats[TR_MAX_BOOKING_QTY];
     uint64_t total_price, created_at;

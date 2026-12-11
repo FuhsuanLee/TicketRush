@@ -23,18 +23,21 @@ CRC is reflected CRC-32/ISO-HDLC (polynomial `0xEDB88320`, initial/final XOR `0x
 | Code | Operation | Request payload | Success response payload |
 |---:|---|---|---|
 | `0001` | HELLO | user ID: u32 | worker PID: u32 |
-| `0002` | LIST_CONCERTS | empty | count:u16, repeated id:u32, name length:u16, UTF-8 name, capacity:u32, available:u32, price:u64 |
-| `0003` | QUERY_CONCERT | concert ID:u32 | id, capacity, available, sold (u32 each), price:u64 |
-| `0004` | BOOK_TICKET | user:u32, concert:u32, quantity:u16 | booking:u64, user:u32, concert:u32, quantity:u16, total:u64, remaining:u32, seat IDs (quantity × u32) |
-| `0005` | CANCEL_BOOKING | user:u32, booking:u64 | concert:u32, returned quantity:u16, remaining:u32 |
-| `0006` | QUERY_BOOKING | user:u32 | count:u16, repeated booking:u64, concert:u32, quantity:u16, total:u64, active:u8, seat IDs (quantity × u32) |
-| `0007` | QUERY_SEATS | concert:u32 | capacity:u32, one byte per seat (`0` available, `1` booked) |
+| `0002` | LIST_CONCERTS | empty | count:u16, repeated id:u32, name length:u16, UTF-8 name, capacity:u32, available:u32, starting price:u64 |
+| `0003` | QUERY_CONCERT | concert ID:u32 | id, capacity, available, sold (u32 each), starting price:u64 |
+| `0004` | BOOK_TICKET | user:u32, concert:u32, quantity:u16, zone:u16 | booking:u64, user:u32, concert:u32, zone:u16, quantity:u16, total:u64, concert remaining:u32, zone remaining:u32, seat IDs (quantity × u32) |
+| `0005` | CANCEL_BOOKING | user:u32, booking:u64 | concert:u32, zone:u16, returned quantity:u16, concert remaining:u32, zone remaining:u32 |
+| `0006` | QUERY_BOOKING | user:u32 | count:u16, repeated booking:u64, concert:u32, zone:u16, quantity:u16, total:u64, active:u8, seat IDs (quantity × u32) |
+| `0007` | QUERY_SEATS | concert:u32 | capacity:u32, one byte per global seat (`0` available, `1` booked) |
 | `0008` | SERVER_STATUS | empty | requests, successful bookings, cancellations, errors (u64 each) |
 | `0009` | HEARTBEAT | empty | empty |
 | `000A` | DISCONNECT | empty | empty, then close |
+| `000B` | QUERY_ZONES | concert:u32 | concert:u32, zone count:u16, repeated zone records |
 | `00FF` | ERROR | implementation-defined | empty |
 
-All strings are UTF-8, length-prefixed with u16, and limited to 63 bytes in this MVP. Concert IDs are 1–3, user IDs must be nonzero, and booking quantity is 1–10. Responses echo the request ID and operation code and set the response flag.
+Each `QUERY_ZONES` record is `zone:u16, capacity:u32, available:u32, price:u64, name length:u16, UTF-8 name`. Zone IDs are `1=VIP`, `2=Red`, `3=Yellow`, and `4=Stand`. Seat IDs are one-based and unique across a concert; each seat belongs to exactly one zone. A booking can contain multiple tickets, but all tickets in that booking must be in the same zone. The Server allocates the lowest available seat IDs within the requested zone while holding the process-shared mutex. Cancellation restores those seats and zone inventory once.
+
+`LIST_CONCERTS` and `QUERY_CONCERT` report the lowest (starting) price. Use `QUERY_ZONES` for per-zone prices and availability. All strings are UTF-8, length-prefixed with u16, and limited to 63 bytes in this MVP. Concert IDs are 1–3, user IDs must be nonzero, zone IDs are 1–4, and booking quantity is 1–10. Responses echo the request ID and operation code and set the response flag.
 
 ## Status codes
 
