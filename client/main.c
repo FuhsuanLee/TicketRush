@@ -1,0 +1,112 @@
+#define _POSIX_C_SOURCE 200809L
+#include "ticket_common.h"
+#include "ticket_protocol.h"
+#include <errno.h>
+#include <inttypes.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#define CLIENT_MAX_QTY 10
+
+typedef struct { pthread_mutex_t mutex; pthread_cond_t cond; unsigned ready, total; int go; } start_gate;
+typedef struct { uint64_t latency_ns; uint16_t status; int ok; } sample;
+typedef struct {
+    unsigned tid, requests; const char *host,*port,*scenario; uint32_t concert; uint16_t quantity;
+    start_gate *gate; sample *samples; atomic_uint *completed; atomic_uint *connects;
+} worker_arg;
+static const char *status_name(uint16_t s) {
+    static const char *names[]={"SUCCESS","INVALID_REQUEST","INVALID_CONCERT","SOLD_OUT","INSUFFICIENT_TICKETS","BOOKING_NOT_FOUND","PERMISSION_DENIED","ALREADY_CANCELLED","CRC_MISMATCH","UNSUPPORTED_OPCODE","SERVER_BUSY","INTERNAL_ERROR","REQUEST_TIMEOUT","INVALID_PROTOCOL_VERSION","CAPACITY_EXCEEDED"};
+    return s<sizeof(names)/sizeof(names[0])?names[s]:"UNKNOWN";
+}
+static int exchange(int fd,uint16_t opcode,const uint8_t *payload,uint32_t length,trp_packet *reply) {
+    static atomic_uint reqid=1; trp_packet q={0}; q.opcode=opcode; q.request_id=atomic_fetch_add(&reqid,1); q.payload_length=length; if(length) memcpy(q.payload,payload,length);
+    if(trp_send_packet(fd,&q)<0||trp_recv_packet(fd,reply)<0) return -1;
+    if(reply->request_id!=q.request_id||!(reply->flags&TRP_FLAG_RESPONSE)) { errno=EPROTO; return -1; }
+    return 0;
+}
+static void *stress_worker(void *opaque) {
+    worker_arg *a=opaque; int fd=tr_connect_tcp(a->host,a->port,30); if(fd>=0) atomic_fetch_add(a->connects,1);
+    pthread_mutex_lock(&a->gate->mutex); a->gate->ready++; pthread_cond_broadcast(&a->gate->cond); while(!a->gate->go) pthread_cond_wait(&a->gate->cond,&a->gate->mutex); pthread_mutex_unlock(&a->gate->mutex);
+    for(unsigned i=0;i<a->requests;i++) {
+        sample *s=&a->samples[(size_t)a->tid*a->requests+i]; if(fd<0) { s->status=TRP_INTERNAL_ERROR; atomic_fetch_add(a->completed,1); continue; }
+        uint8_t p[10]; uint16_t op;
+        if(!strcmp(a->scenario,"booking")) { trp_put_u32(p,100000+a->tid); trp_put_u32(p+4,a->concert); trp_put_u16(p+8,a->quantity); op=TRP_BOOK_TICKET; }
+        else { trp_put_u32(p,a->concert); op=TRP_QUERY_CONCERT; }
+        uint64_t start=tr_now_ns(); trp_packet r; int rc=exchange(fd,op,p,op==TRP_BOOK_TICKET?10:4,&r); s->latency_ns=tr_now_ns()-start;
+        if(rc==0) { s->status=r.status; s->ok=(r.status==TRP_SUCCESS); }
+        else {
+            s->status=TRP_INTERNAL_ERROR; fprintf(stderr,"request failed thread=%u request=%u: %s\n",a->tid,i,strerror(errno));
+            close(fd); fd=tr_connect_tcp(a->host,a->port,30);
+        }
+        atomic_fetch_add(a->completed,1);
+    }
+    if(fd>=0) { trp_packet r; exchange(fd,TRP_DISCONNECT,NULL,0,&r); close(fd); } return NULL;
+}
+static int cmp_u64(const void *a,const void *b) { uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b; return (x>y)-(x<y); }
+static void usage(const char *p) {
+    fprintf(stderr,"Usage: %s --host HOST --port PORT --interactive\n       %s --host HOST --port PORT --stress --threads N --requests N --concert ID --quantity N --scenario booking|query [--csv FILE]\n",p,p);
+}
+static int call_and_print(int fd,uint16_t op,uint8_t *p,uint32_t n) {
+    trp_packet r; if(exchange(fd,op,p,n,&r)<0) { perror("request"); return -1; }
+    if(r.status!=TRP_SUCCESS) { printf("%s (%u)\n",status_name(r.status),r.status); return 0; }
+    if(op==TRP_LIST_CONCERTS) { size_t at=2; unsigned count=trp_get_u16(r.payload); for(unsigned i=0;i<count;i++) { uint32_t id=trp_get_u32(r.payload+at); at+=4; uint16_t len=trp_get_u16(r.payload+at); at+=2; printf("%u %-24.*s ",id,(int)len,(char*)r.payload+at); at+=len; printf("total=%u available=%u price=%" PRIu64 "\n",trp_get_u32(r.payload+at),trp_get_u32(r.payload+at+4),trp_get_u64(r.payload+at+8)); at+=16; } }
+    else if(op==TRP_QUERY_CONCERT) printf("Concert %u total=%u available=%u sold=%u price=%" PRIu64 "\n",trp_get_u32(r.payload),trp_get_u32(r.payload+4),trp_get_u32(r.payload+8),trp_get_u32(r.payload+12),trp_get_u64(r.payload+16));
+    else if(op==TRP_BOOK_TICKET) { uint16_t q=trp_get_u16(r.payload+16); printf("Booked id=%" PRIu64 " user=%u concert=%u qty=%u total=%" PRIu64 " remaining=%u seats=",trp_get_u64(r.payload),trp_get_u32(r.payload+8),trp_get_u32(r.payload+12),q,trp_get_u64(r.payload+18),trp_get_u32(r.payload+26)); for(uint16_t i=0;i<q;i++) printf("%s%u",i?",":"",trp_get_u32(r.payload+30+4*i)); putchar('\n'); }
+    else if(op==TRP_QUERY_BOOKING) { unsigned count=trp_get_u16(r.payload); size_t at=2; for(unsigned i=0;i<count;i++) { uint64_t id=trp_get_u64(r.payload+at); at+=8; uint32_t cid=trp_get_u32(r.payload+at); at+=4; uint16_t qty=trp_get_u16(r.payload+at); at+=2; uint64_t total=trp_get_u64(r.payload+at); at+=8; int active=r.payload[at++]; printf("booking=%" PRIu64 " concert=%u qty=%u total=%" PRIu64 " active=%d seats=",id,cid,qty,total,active); for(uint16_t k=0;k<qty;k++) { printf("%s%u",k?",":"",trp_get_u32(r.payload+at)); at+=4; } putchar('\n'); } if(!count) puts("No booking records"); }
+    else if(op==TRP_QUERY_SEATS) { unsigned cap=trp_get_u32(r.payload); printf("Seats for concert: "); for(unsigned i=0;i<cap;i++) printf("%s%u:%c",i?" ":"",i+1,r.payload[4+i]?'X':'O'); putchar('\n'); }
+    else if(op==TRP_SERVER_STATUS) printf("requests=%" PRIu64 " bookings=%" PRIu64 " cancellations=%" PRIu64 " errors=%" PRIu64 "\n",trp_get_u64(r.payload),trp_get_u64(r.payload+8),trp_get_u64(r.payload+16),trp_get_u64(r.payload+24));
+    else puts("OK");
+    return 0;
+}
+static int interactive(const char *host,const char *port) {
+    int fd=tr_connect_tcp(host,port,30); if(fd<0) { perror("connect"); return 1; } char line[256]; puts("Commands: list | query ID | book USER ID QTY | my USER | cancel USER BOOKING | seats ID | status | quit");
+    while(fputs("ticketrush> ",stdout),fflush(stdout),fgets(line,sizeof(line),stdin)) {
+        uint8_t p[16]={0}; unsigned u,c,q; unsigned long long b; char cmd[32]={0}; if(sscanf(line,"%31s",cmd)!=1) continue;
+        if(!strcmp(cmd,"quit")) break;
+        trp_packet heartbeat;
+        if(exchange(fd,TRP_HEARTBEAT,NULL,0,&heartbeat)<0) {
+            close(fd); fd=tr_connect_tcp(host,port,30);
+            if(fd<0) { perror("reconnect"); return 1; }
+            puts("(Reconnected after idle timeout)");
+        }
+        if(!strcmp(cmd,"list")) call_and_print(fd,TRP_LIST_CONCERTS,p,0);
+        else if(!strcmp(cmd,"query")&&sscanf(line,"%*s %u",&c)==1) { trp_put_u32(p,c); call_and_print(fd,TRP_QUERY_CONCERT,p,4); }
+        else if(!strcmp(cmd,"book")&&sscanf(line,"%*s %u %u %u",&u,&c,&q)==3) { trp_put_u32(p,u); trp_put_u32(p+4,c); trp_put_u16(p+8,(uint16_t)q); call_and_print(fd,TRP_BOOK_TICKET,p,10); }
+        else if(!strcmp(cmd,"my")&&sscanf(line,"%*s %u",&u)==1) { trp_put_u32(p,u); call_and_print(fd,TRP_QUERY_BOOKING,p,4); }
+        else if(!strcmp(cmd,"cancel")&&sscanf(line,"%*s %u %llu",&u,&b)==2) { trp_put_u32(p,u); trp_put_u64(p+4,(uint64_t)b); call_and_print(fd,TRP_CANCEL_BOOKING,p,12); }
+        else if(!strcmp(cmd,"seats")&&sscanf(line,"%*s %u",&c)==1) { trp_put_u32(p,c); call_and_print(fd,TRP_QUERY_SEATS,p,4); }
+        else if(!strcmp(cmd,"status")) call_and_print(fd,TRP_SERVER_STATUS,p,0);
+        else puts("Invalid command");
+    }
+    trp_packet r; exchange(fd,TRP_DISCONNECT,NULL,0,&r); close(fd); return 0;
+}
+int main(int argc,char **argv) {
+    const char *host="127.0.0.1",*port="8080",*scenario="booking",*csv=NULL; unsigned threads=100,requests=1,concert=2,quantity=1; int mode=0;
+    for(int i=1;i<argc;i++) {
+        if(!strcmp(argv[i],"--host")&&i+1<argc) host=argv[++i]; else if(!strcmp(argv[i],"--port")&&i+1<argc) port=argv[++i];
+        else if(!strcmp(argv[i],"--interactive")) mode=1; else if(!strcmp(argv[i],"--stress")) mode=2;
+        else if(!strcmp(argv[i],"--threads")&&i+1<argc) threads=(unsigned)strtoul(argv[++i],NULL,10); else if(!strcmp(argv[i],"--requests")&&i+1<argc) requests=(unsigned)strtoul(argv[++i],NULL,10);
+        else if(!strcmp(argv[i],"--concert")&&i+1<argc) concert=(unsigned)strtoul(argv[++i],NULL,10); else if(!strcmp(argv[i],"--quantity")&&i+1<argc) quantity=(unsigned)strtoul(argv[++i],NULL,10);
+        else if(!strcmp(argv[i],"--scenario")&&i+1<argc) scenario=argv[++i]; else if(!strcmp(argv[i],"--csv")&&i+1<argc) csv=argv[++i]; else { usage(argv[0]); return 2; }
+    }
+    if(mode==1) return interactive(host,port);
+    if(mode!=2||!threads||threads>2048||!requests||requests>100000||!quantity||quantity>CLIENT_MAX_QTY||(!strcmp(scenario,"booking")&&concert>3)|| (strcmp(scenario,"booking")&&strcmp(scenario,"query"))) { usage(argv[0]); return 2; }
+    size_t total=(size_t)threads*requests; if(total>1000000) { fprintf(stderr,"sample limit exceeded\n"); return 2; }
+    sample *samples=calloc(total,sizeof(*samples)); pthread_t *ids=calloc(threads,sizeof(*ids)); worker_arg *args=calloc(threads,sizeof(*args)); if(!samples||!ids||!args) { perror("calloc"); return 1; }
+    start_gate gate={.mutex=PTHREAD_MUTEX_INITIALIZER,.cond=PTHREAD_COND_INITIALIZER,.total=threads}; atomic_uint completed=0,connects=0; unsigned created=0;
+    uint64_t begin=tr_now_ns();
+    for(unsigned i=0;i<threads;i++) { args[i]=(worker_arg){.tid=i,.requests=requests,.host=host,.port=port,.scenario=scenario,.concert=concert,.quantity=(uint16_t)quantity,.gate=&gate,.samples=samples,.completed=&completed,.connects=&connects}; if(pthread_create(&ids[i],NULL,stress_worker,&args[i])!=0) break; created++; }
+    pthread_mutex_lock(&gate.mutex); while(gate.ready<created) pthread_cond_wait(&gate.cond,&gate.mutex); gate.go=1; pthread_cond_broadcast(&gate.cond); pthread_mutex_unlock(&gate.mutex);
+    for(unsigned i=0;i<created;i++) pthread_join(ids[i],NULL);
+    uint64_t elapsed=tr_now_ns()-begin; size_t done=(size_t)created*requests; uint64_t *lat=calloc(done?done:1,sizeof(*lat)); unsigned success=0,sold=0,other=0; FILE *out=csv?fopen(csv,"w"):NULL;
+    if(out) fputs("thread,request,status,latency_us,success\n",out);
+    for(size_t i=0;i<done;i++) { if(samples[i].status==TRP_SUCCESS) success++; else if(samples[i].status==TRP_SOLD_OUT||samples[i].status==TRP_INSUFFICIENT_TICKETS) sold++; else other++; lat[i]=samples[i].latency_ns; if(out) fprintf(out,"%zu,%zu,%s,%.3f,%d\n",i/requests,i%requests,status_name(samples[i].status),samples[i].latency_ns/1000.0,samples[i].ok); }
+    if(out) fclose(out);
+    qsort(lat,done,sizeof(*lat),cmp_u64); uint64_t sum=0; for(size_t i=0;i<done;i++) sum+=lat[i]; double seconds=elapsed/1e9;
+    printf("stress scenario=%s threads=%u requests/thread=%u connections=%u completed=%u\n",scenario,created,requests,atomic_load(&connects),atomic_load(&completed));
+    printf("success=%u sold_out=%u other=%u elapsed=%.3fs throughput=%.2f req/s avg=%.2fms p50=%.2fms p95=%.2fms p99=%.2fms\n",success,sold,other,seconds,seconds?done/seconds:0,done?(sum/done)/1e6:0,done?lat[(done-1)*50/100]/1e6:0,done?lat[(done-1)*95/100]/1e6:0,done?lat[(done-1)*99/100]/1e6:0);
+    free(lat); free(samples); free(ids); free(args); return other?1:0;
+}

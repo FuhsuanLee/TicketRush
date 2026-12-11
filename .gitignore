@@ -1,0 +1,9 @@
+/build/
+/bin/
+/lib/*.a
+/results/*.csv
+/results/*.log
+/screenshots/*
+!/screenshots/.gitkeep
+
+.DS_Store

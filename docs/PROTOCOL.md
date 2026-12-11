@@ -1,0 +1,41 @@
+# TicketRush Protocol (TRP) v1
+
+TRP is a binary application protocol over TCP. Integers wider than one byte use network byte order. C structures are never sent directly. The maximum payload is 65,536 bytes.
+
+## Header
+
+| Offset | Size | Field | Encoding |
+|---:|---:|---|---|
+| 0 | 4 | Magic `0x54525553` (`TRUS`) | u32 big-endian |
+| 4 | 1 | Version (`1`) | u8 |
+| 5 | 1 | Flags (response `0x01`, error `0x02`) | u8 |
+| 6 | 2 | OpCode | u16 big-endian |
+| 8 | 4 | Request ID | u32 big-endian |
+| 12 | 4 | Payload length | u32 big-endian |
+| 16 | 2 | Status | u16 big-endian |
+| 18 | 2 | Reserved (zero) | u16 big-endian |
+| 20 | 4 | CRC32 | u32 big-endian |
+
+CRC is reflected CRC-32/ISO-HDLC (polynomial `0xEDB88320`, initial/final XOR `0xFFFFFFFF`) over the 24-byte header with CRC bytes zeroed, followed by the complete payload. A bad CRC closes the connection after an error response when possible. TCP framing reads exactly the fixed header and then the declared payload; malformed or oversized packets are rejected.
+
+## Operations
+
+| Code | Operation | Request payload | Success response payload |
+|---:|---|---|---|
+| `0001` | HELLO | user ID: u32 | worker PID: u32 |
+| `0002` | LIST_CONCERTS | empty | count:u16, repeated id:u32, name length:u16, UTF-8 name, capacity:u32, available:u32, price:u64 |
+| `0003` | QUERY_CONCERT | concert ID:u32 | id, capacity, available, sold (u32 each), price:u64 |
+| `0004` | BOOK_TICKET | user:u32, concert:u32, quantity:u16 | booking:u64, user:u32, concert:u32, quantity:u16, total:u64, remaining:u32, seat IDs (quantity × u32) |
+| `0005` | CANCEL_BOOKING | user:u32, booking:u64 | concert:u32, returned quantity:u16, remaining:u32 |
+| `0006` | QUERY_BOOKING | user:u32 | count:u16, repeated booking:u64, concert:u32, quantity:u16, total:u64, active:u8, seat IDs (quantity × u32) |
+| `0007` | QUERY_SEATS | concert:u32 | capacity:u32, one byte per seat (`0` available, `1` booked) |
+| `0008` | SERVER_STATUS | empty | requests, successful bookings, cancellations, errors (u64 each) |
+| `0009` | HEARTBEAT | empty | empty |
+| `000A` | DISCONNECT | empty | empty, then close |
+| `00FF` | ERROR | implementation-defined | empty |
+
+All strings are UTF-8, length-prefixed with u16, and limited to 63 bytes in this MVP. Concert IDs are 1–3, user IDs must be nonzero, and booking quantity is 1–10. Responses echo the request ID and operation code and set the response flag.
+
+## Status codes
+
+`0 SUCCESS`, `1 INVALID_REQUEST`, `2 INVALID_CONCERT`, `3 SOLD_OUT`, `4 INSUFFICIENT_TICKETS`, `5 BOOKING_NOT_FOUND`, `6 PERMISSION_DENIED`, `7 ALREADY_CANCELLED`, `8 CRC_MISMATCH`, `9 UNSUPPORTED_OPCODE`, `10 SERVER_BUSY`, `11 INTERNAL_ERROR`, `12 REQUEST_TIMEOUT`, `13 INVALID_PROTOCOL_VERSION`, `14 CAPACITY_EXCEEDED`.

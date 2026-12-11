@@ -1,0 +1,5 @@
+# Reliability
+
+The server handles SIGINT and SIGTERM by stopping the master accept lifecycle, signaling workers, waiting for child exit, checking shared-state invariants, and unlinking its POSIX shared-memory object. Workers use five-second send and receive socket timeouts so idle or slow clients cannot hold a worker indefinitely. Client sockets allow 30 seconds for a response to accommodate queued work during large stress runs; after a transport failure the stress client closes and reconnects before its next request. Interactive mode sends a heartbeat before each command and reconnects if its idle connection expired. TCP reads loop until the requested header or payload bytes arrive and handle EINTR.
+
+The shared mutex is process-shared and robust. If a worker exits while holding it, the next locker validates inventory and active seat ownership before marking the mutex consistent. If validation detects a partial transaction, the mutex remains unrecoverable and service requests fail closed. This prevents knowingly serving corrupted state; it does not implement transaction rollback or full crash recovery.
