@@ -25,7 +25,7 @@ make
 ./bin/client --host 127.0.0.1 --port 8080 --interactive
 ```
 
-互動模式支援以下指令：`list`、`query ID`、`book USER ID QTY`、`my USER`、`cancel USER BOOKING`、`seats ID`、`status`、`quit`。
+互動模式輸入 `menu` 可開啟操作選單，即時查詢場次與庫存、訂票、取消訂單及查看座位；也保留指令模式：`list`、`query ID`、`book USER ID QTY`、`my USER`、`cancel USER BOOKING`、`seats ID`、`status`、`quit`。
 
 執行測試與基準測試：
 
@@ -102,7 +102,7 @@ In another terminal, start the interactive client:
 ./bin/client --host 127.0.0.1 --port 8080 --interactive
 ```
 
-The interactive client supports: `list`, `query ID`, `book USER ID QTY`, `my USER`, `cancel USER BOOKING`, `seats ID`, `status`, and `quit`.
+Enter `menu` in interactive mode to open the guided menu for live concert queries, booking, cancellation, and seat status. Command mode is also available: `list`, `query ID`, `book USER ID QTY`, `my USER`, `cancel USER BOOKING`, `seats ID`, `status`, and `quit`.
 
 Run tests and the benchmark:
 

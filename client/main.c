@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ticket_common.h"
 #include "ticket_protocol.h"
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
@@ -61,11 +62,60 @@ static int call_and_print(int fd,uint16_t op,uint8_t *p,uint32_t n) {
     else puts("OK");
     return 0;
 }
+static int read_number(const char *prompt,uint64_t max,uint64_t *value) {
+    char line[80],*start,*end; unsigned long long parsed;
+    fputs(prompt,stdout); fflush(stdout);
+    if(!fgets(line,sizeof(line),stdin)) return -1;
+    start=line; while(isspace((unsigned char)*start)) start++;
+    if(*start=='-') { puts("請輸入有效的正整數。"); return 0; }
+    errno=0; parsed=strtoull(start,&end,10);
+    while(isspace((unsigned char)*end)) end++;
+    if(errno||end==start||*end||parsed==0||parsed>max) { puts("請輸入有效的正整數。"); return 0; }
+    *value=(uint64_t)parsed; return 1;
+}
+static int session_ready(int *fd,const char *host,const char *port) {
+    trp_packet heartbeat;
+    if(exchange(*fd,TRP_HEARTBEAT,NULL,0,&heartbeat)==0) return 0;
+    close(*fd); *fd=tr_connect_tcp(host,port,30);
+    if(*fd<0) { perror("reconnect"); return -1; }
+    puts("連線閒置逾時，已重新連線。"); return 0;
+}
+static void guided_menu(int *fd,const char *host,const char *port) {
+    char line[32]; uint64_t user,concert,quantity,booking; uint8_t p[16];
+    for(;;) {
+        puts("\nTicketRush 即時售票選單");
+        puts("1. 演唱會列表  2. 查詢場次  3. 訂票  4. 我的訂單");
+        puts("5. 取消訂單    6. 座位狀態  7. 伺服器狀態  0. 返回指令模式");
+        fputs("請選擇：",stdout); fflush(stdout);
+        if(!fgets(line,sizeof(line),stdin)) return;
+        unsigned choice=(unsigned)strtoul(line,NULL,10);
+        if(choice==0) return;
+        memset(p,0,sizeof(p));
+        if(choice==1) { if(session_ready(fd,host,port)==0) call_and_print(*fd,TRP_LIST_CONCERTS,p,0); }
+        else if(choice==2||choice==6) {
+            if(read_number("演唱會編號：",UINT32_MAX,&concert)!=1) continue;
+            trp_put_u32(p,(uint32_t)concert);
+            if(session_ready(fd,host,port)==0) call_and_print(*fd,choice==2?TRP_QUERY_CONCERT:TRP_QUERY_SEATS,p,4);
+        } else if(choice==3) {
+            if(read_number("使用者編號：",UINT32_MAX,&user)!=1||read_number("演唱會編號：",UINT32_MAX,&concert)!=1||read_number("購買張數（最多 10 張）：",CLIENT_MAX_QTY,&quantity)!=1) continue;
+            trp_put_u32(p,(uint32_t)user); trp_put_u32(p+4,(uint32_t)concert); trp_put_u16(p+8,(uint16_t)quantity);
+            if(session_ready(fd,host,port)==0) call_and_print(*fd,TRP_BOOK_TICKET,p,10);
+        } else if(choice==4) {
+            if(read_number("使用者編號：",UINT32_MAX,&user)!=1) continue;
+            trp_put_u32(p,(uint32_t)user); if(session_ready(fd,host,port)==0) call_and_print(*fd,TRP_QUERY_BOOKING,p,4);
+        } else if(choice==5) {
+            if(read_number("使用者編號：",UINT32_MAX,&user)!=1||read_number("訂單編號：",UINT64_MAX,&booking)!=1) continue;
+            trp_put_u32(p,(uint32_t)user); trp_put_u64(p+4,booking); if(session_ready(fd,host,port)==0) call_and_print(*fd,TRP_CANCEL_BOOKING,p,12);
+        } else if(choice==7) { if(session_ready(fd,host,port)==0) call_and_print(*fd,TRP_SERVER_STATUS,p,0); }
+        else puts("選項無效，請重新選擇。");
+    }
+}
 static int interactive(const char *host,const char *port) {
-    int fd=tr_connect_tcp(host,port,30); if(fd<0) { perror("connect"); return 1; } char line[256]; puts("Commands: list | query ID | book USER ID QTY | my USER | cancel USER BOOKING | seats ID | status | quit");
+    int fd=tr_connect_tcp(host,port,30); if(fd<0) { perror("connect"); return 1; } char line[256]; puts("已連線 TicketRush。輸入 menu 開啟操作選單，或直接輸入指令：list | query ID | book USER ID QTY | my USER | cancel USER BOOKING | seats ID | status | quit");
     while(fputs("ticketrush> ",stdout),fflush(stdout),fgets(line,sizeof(line),stdin)) {
         uint8_t p[16]={0}; unsigned u,c,q; unsigned long long b; char cmd[32]={0}; if(sscanf(line,"%31s",cmd)!=1) continue;
         if(!strcmp(cmd,"quit")) break;
+        if(!strcmp(cmd,"menu")) { guided_menu(&fd,host,port); continue; }
         trp_packet heartbeat;
         if(exchange(fd,TRP_HEARTBEAT,NULL,0,&heartbeat)<0) {
             close(fd); fd=tr_connect_tcp(host,port,30);
