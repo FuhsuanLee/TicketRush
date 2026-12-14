@@ -8,7 +8,11 @@
 #define TRP_VERSION 1
 #define TRP_HEADER_SIZE 24
 #define TRP_MAX_PAYLOAD 65536
+#define TRP_MAX_FRAME (TRP_HEADER_SIZE + TRP_MAX_PAYLOAD)
 #define TR_ZONE_COUNT 4
+#define TR_MAX_WORKERS 128
+#define TR_MONITOR_HEADER 56
+#define TR_MONITOR_WORKER 16
 
 enum trp_opcode {
     TRP_HELLO = 0x0001, TRP_LIST_CONCERTS = 0x0002,
@@ -16,7 +20,8 @@ enum trp_opcode {
     TRP_CANCEL_BOOKING = 0x0005, TRP_QUERY_BOOKING = 0x0006,
     TRP_QUERY_SEATS = 0x0007, TRP_SERVER_STATUS = 0x0008,
     TRP_HEARTBEAT = 0x0009, TRP_DISCONNECT = 0x000a,
-    TRP_QUERY_ZONES = 0x000b,
+    TRP_QUERY_ZONES = 0x000b, TRP_MONITOR = 0x000c,
+    TRP_BOOK_ONCE = 0x000d,
     TRP_ERROR = 0x00ff
 };
 enum trp_zone_id { TRP_ZONE_VIP=1, TRP_ZONE_RED=2, TRP_ZONE_YELLOW=3, TRP_ZONE_STAND=TR_ZONE_COUNT };
@@ -42,6 +47,10 @@ typedef struct {
 } trp_packet;
 
 uint32_t trp_crc32(const void *data, size_t length);
+/* Frame functions return a byte count or -1. Decode returns 0, -1 or -2 (CRC). */
+int trp_frame_size(const uint8_t header[TRP_HEADER_SIZE]);
+int trp_encode_frame(uint8_t *frame, size_t capacity, const trp_packet *packet);
+int trp_decode_frame(uint8_t *frame, size_t length, trp_packet *packet);
 int trp_send_packet(int fd, const trp_packet *packet);
 int trp_recv_packet(int fd, trp_packet *packet);
 void trp_put_u16(uint8_t *p, uint16_t v);

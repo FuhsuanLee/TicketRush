@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>TicketRush｜Concert Tickets</title>
+  <title>TicketRush｜搶票回放與效能比較</title>
   <style>
     :root{--ink:#17212b;--muted:#7a838c;--line:#e8e4df;--paper:#fff;--canvas:#f5f4f1;--red:#c73536;--red-dark:#9f262b;--red-pale:#fff0ef;--green:#27765f;--green-pale:#eaf6f0;--gold:#ad7c21;--gold-pale:#fff6df;--blue:#386d9d;--shadow:0 12px 34px #24201a0a;--font:Inter,"Noto Sans TC","PingFang TC",system-ui,-apple-system,sans-serif;font-family:var(--font)}
     *{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);min-height:100vh;font-family:var(--font)}button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #c7353644;outline-offset:2px}
@@ -29,54 +29,152 @@
     .zone-stat-head,.zone-stat-meta{display:flex;justify-content:space-between;align-items:center;gap:5px}
     .zone-stat-head strong{font-size:10px;color:#303a43}.zone-stat-head b{font-size:9px;color:#66717a;white-space:nowrap}
     .zone-stat-price{margin:4px 0 7px;color:#8b6a35;font-size:9px;font-weight:750}
+    .zone-stat-demand{margin:-3px 0 6px;color:#818990;font-size:8px}
     .zone-stat-meta{font-size:8px;color:#75808a;white-space:nowrap}
     .zone-stat-meta strong{font-size:9px;color:#404c56}
     .zone-stat-track{height:4px;margin-top:7px;border-radius:9px;background:#eae7e2;overflow:hidden}
     .zone-stat-fill{height:100%;border-radius:inherit;background:#bf3940}
     .zone-stat-empty{grid-column:1/-1;padding:12px;border:1px dashed #ded8d0;border-radius:7px;text-align:center;color:#858d94;font-size:9px}
+    .arrival-chart-wrap{height:155px}.arrival-legend{display:flex;gap:9px;color:#858d94;font-size:8px;white-space:nowrap}.arrival-legend span{display:flex;align-items:center;gap:4px}.arrival-legend i{width:7px;height:7px;border-radius:2px;display:inline-block}.arrival-note{min-height:14px;margin-top:4px;color:#90979d;font-size:8px;text-align:right}
     @media(max-width:620px){.zone-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.zone-stat{padding:8px}}
   </style>
+  <link rel="stylesheet" href="demo.css">
+  <script src="measurements.js"></script>
 </head>
 <body>
-  <header class="site-header"><nav class="nav"><a class="brand" href="#"><span class="brand-mark">TR</span><span>TicketRush</span></a><div class="local-badge">本機 CSV</div></nav></header>
+  <header class="site-header"><nav class="nav"><a class="brand" href="#"><span class="brand-mark">TR</span><span>TicketRush</span></a><div class="demo-nav">
+      <a href="#booking" id="bookingLink">搶票回放</a>
+      <a href="#compare" id="compareLink">效能比較</a>
+    </div></nav></header>
   <main class="page">
+    <section id="scaling" class="hidden" aria-labelledby="scalingTitle">
+      <div class="eyebrow" id="scalingSource"></div>
+      <h1 id="scalingTitle">Blocking 與 epoll 的查詢效能</h1>
+      <p>100 條連線各查詢 10 次，每組測試 5 輪。圖中數字標示 4 個 Worker 的平均值。</p>
+      <div class="plots">
+        <img src="throughput.svg" alt="平均查詢吞吐量，越高越好">
+        <img src="first-p95.svg" alt="首次查詢延遲 P95，越低越好">
+      </div>
+      <article class="card selection">
+        <div class="worker-options"><strong>Worker 數</strong><div id="workerButtons"></div></div>
+        <p id="comparisonResult" role="status"></p>
+        <div class="table-scroll"><table>
+          <thead><tr><th>模式</th><th>吞吐量 ± 標準差（req/s）</th><th>整體 P95</th><th>首次 P95</th><th>後續 P95</th></tr></thead>
+          <tbody id="metrics"></tbody>
+        </table></div>
+        <p class="method">延遲單位為 ms。先求每輪 P95，再取五輪平均。首次請求不含 TCP 握手，後續請求沿用原連線。所有測試皆在同一台 VM 內執行。</p>
+      </article>
+    </section>
+    <div id="bookingPanel">
     <section class="event-hero">
       <div class="poster"><div class="poster-kicker"><span>TICKETRUSH</span><span>LIVE EVENT</span></div><div class="poster-rays"></div><div class="poster-copy">LIVE<br><span>SHOW</span></div><div class="poster-footer">CONCERT TICKETING</div></div>
-      <div class="event-copy"><div class="event-label"><i class="live-dot"></i>壓測結果</div><h1 id="eventTitle" class="event-title">TicketRush 演唱會售票</h1><div class="event-meta"><span>測試情境：<b id="eventScenario">等待載入</b></span><span>並發使用者：<b id="eventThreads">—</b></span></div><hr class="event-rule"><div class="sale-row"><div class="sale-state"><strong id="eventState">尚未載入測試</strong><span id="eventSaleInfo">請選擇一份壓測 CSV</span></div><button id="heroImport" class="hero-button">選擇 CSV</button></div></div>
+      <div class="event-copy"><div id="sourceLabel" class="event-label">本機 CSV</div><h1 id="eventTitle" class="event-title">TicketRush 演唱會售票</h1><div class="event-meta"><span>測試情境：<b id="eventScenario">等待載入</b></span><span>並發使用者：<b id="eventThreads">—</b></span></div><hr class="event-rule"><div class="sale-row"><div class="sale-state"><strong id="eventState">尚未載入測試</strong><span id="eventSaleInfo">請選擇一份壓測 CSV</span></div><button id="heroImport" class="hero-button">選擇 CSV</button></div></div>
     </section>
-    <div class="section-title"><div><h2>測試結果</h2><p>匯入 Client 壓測 CSV。</p></div><span class="eyebrow">TRP v1</span></div>
+    <div class="examples">
+      <span>Linux 實測</span>
+      <button class="secondary" id="evenDemo">平均分區搶票</button>
+      <button class="secondary" id="mixedDemo">60% 集中搶特區</button>
+      <button id="replay" class="primary" disabled>▶ 播放</button>
+      <label><input id="slowMotion" type="checkbox" checked> 慢速展示</label>
+      <span id="playbackSpeed"></span>
+    </div>
+    <details id="upload"><summary>匯入自己的 CSV 或調整設定</summary>
     <section id="importControl" class="toolbar" aria-label="匯入測試資料">
       <div class="upload-wrap"><label for="csvFile" class="field"><span style="display:block;margin:0 0 6px 2px;color:#69737c;font-size:10px;font-weight:700">測試結果 CSV</span><span id="fileLabel" class="file-picker">＋ 選擇 CSV 檔案</span></label><input id="csvFile" type="file" accept=".csv,text/csv"></div>
       <div class="field"><label for="concert">演唱會</label><select id="concert"><option value="1">BLACKPINK Concert</option><option value="2" selected>Taylor Swift Concert</option><option value="3">IU World Tour</option></select></div>
       <div class="field"><label for="scenario">測試情境</label><select id="scenario"><option value="booking">多人搶票</option><option value="query">並發查詢</option></select></div>
       <div class="field"><label for="capacity">初始票數</label><input id="capacity" type="number" min="1" max="200" value="50"></div>
-      <div class="field"><label for="elapsed">壓測總耗時（秒）</label><input id="elapsed" type="number" min="0" step="0.001" placeholder="例如 0.007"></div>
-      <div class="actions"><button id="addRun" class="primary" disabled>加入測試</button><button id="replay" class="secondary" disabled>▶ 播放</button></div>
+      <div class="field"><label for="elapsed">壓測總耗時（秒）</label><input id="elapsed" type="number" min="0" step="any" placeholder="例如 0.007"></div>
+      <div class="actions"><button id="addRun" class="primary" disabled>加入測試</button></div>
     </section>
     <div id="loadMessage" class="load-message" role="status"></div>
-    <div class="mini-help">選擇演唱會會帶入預設票數與各區票價，可依實測資料調整；總耗時填入 Client 輸出的 <code>elapsed</code> 秒數即可計算 req/s。可加入多份 CSV 比較。</div>
+    <div class="mini-help">選擇演唱會會帶入預設票數與各區票價，可依實測資料調整；新版 CSV 自動帶入總耗時，舊版可填 Client 的 <code>elapsed</code> 秒數即可計算 req/s。可加入多份 CSV 比較。</div>
+    </details>
     <div id="runStrip" class="run-strip hidden" aria-label="已載入測試"></div>
-    <main id="dashboard" class="hidden">
+    <div id="dashboard" class="hidden">
       <section class="kpis">
         <article class="card"><div class="kpi-label">並發使用者</div><div id="kpiClients" class="kpi-value blue">—</div><div id="kpiRequests" class="kpi-sub">—</div></article>
-        <article class="card"><div class="kpi-label">成功訂票</div><div id="kpiSuccess" class="kpi-value mint">—</div><div id="kpiRemain" class="kpi-sub">—</div></article>
-        <article class="card"><div class="kpi-label">售罄</div><div id="kpiSold" class="kpi-value pink">—</div><div id="kpiOther" class="kpi-sub">—</div></article>
-        <article class="card"><div class="kpi-label">平均延遲</div><div id="kpiAvg" class="kpi-value gold">—</div><div class="kpi-sub">每筆請求往返時間</div></article>
-        <article class="card"><div class="kpi-label">吞吐量</div><div id="kpiTps" class="kpi-value">—</div><div id="kpiDuration" class="kpi-sub">—</div></article>
+        <article class="card"><div class="kpi-label" id="successLabel">成功訂票</div><div id="kpiSuccess" class="kpi-value mint">—</div><div id="kpiRemain" class="kpi-sub">—</div></article>
+        <article class="card"><div class="kpi-label" id="soldLabel">售罄</div><div id="kpiSold" class="kpi-value pink">—</div><div id="kpiOther" class="kpi-sub">—</div></article>
+        <article class="card"><div class="kpi-label">全程平均延遲</div><div id="kpiAvg" class="kpi-value gold">—</div><div class="kpi-sub">每筆請求往返時間</div></article>
+        <article class="card"><div class="kpi-label">全程吞吐量（req/s）</div><div id="kpiTps" class="kpi-value">—</div><div id="kpiDuration" class="kpi-sub">—</div></article>
       </section>
       <section class="card progress-card"><div class="progress-title"><strong id="progressState">準備就緒</strong>請求回放進度</div><div class="progress-track"><div id="progressFill" class="progress-fill"></div></div><div id="progressMeta" class="progress-meta">0 / 0 個請求</div></section>
       <section class="grid-main">
         <article class="card seat-map"><div class="card-head"><div><h3>座位配置</h3><p id="seatSub">成功訂票將標示為已售</p></div><div id="seatSummary" class="seat-summary">—</div></div><div id="zoneSummary" class="zone-summary"></div><div id="seatGrid" class="seat-zones"></div><div class="legend"><span><i class="seat legend-seat open"></i>可售</span><span><i class="seat legend-seat partial"></i>部分售出</span><span><i class="seat legend-seat taken"></i>售完</span><span>各區顯示場次票價</span></div><div id="seatMapNote" class="toast-note">座位顏色依成功訂票數分散示意；CSV 未記錄實際座位或分區。</div></article>
-        <article class="card"><div id="emptyHint" class="empty-state"><div><div class="empty-icon">↗</div><h3>載入測試資料</h3><p>選擇 `results/my_100_test.csv` 或 `results/my_500_test.csv`。回放依 CSV 列順序顯示。</p></div></div><div id="reportPanel" class="hidden"><div class="card-head"><div><h3>延遲分布</h3><p>每筆請求往返時間</p></div><div class="hist-legend"><i></i>請求數</div></div><div class="chart-wrap"><canvas id="latencyChart" aria-label="請求延遲分布圖"></canvas></div><div class="chart-foot"><span id="latencyMin">MIN —</span><span id="percentiles">P50 —　P95 —　P99 —</span><span id="latencyMax">MAX —</span></div><div class="connections"><div class="card-head"><div><h3>連線狀態</h3><p id="connectionCaption">每個圓點代表一個壓測執行緒。</p></div><span id="connectionCount" class="badge">0 條連線</span></div><div id="connectionGrid" class="connection-grid"></div><div class="connection-legend"><span><i style="background:#5b9a7f"></i>成功</span><span><i style="background:var(--red)"></i>售罄</span><span><i style="background:#e0ad48"></i>其他</span><span><i style="background:#e7e5e1"></i>等待</span></div></div><div class="activity"><div class="card-head"><div><h3>請求紀錄</h3><p>最近完成的請求</p></div><span id="eventCount" class="badge">0 筆</span></div><div id="activityList" class="activity-list"><span class="event">按下播放開始回放</span></div></div></div>
+        <article class="card"><div id="emptyHint" class="empty-state"><div><div class="empty-icon">↗</div><h3>載入測試資料</h3><p>選擇 Client 壓測 CSV。新版 CSV 會依實際完成時間排序回放。</p></div></div><div id="reportPanel" class="hidden"><div class="card-head"><div><h3>請求完成分布</h3><p>依實際完成時間分組</p></div><div class="arrival-legend"><span><i style="background:#5b9a7f"></i>成功</span><span><i style="background:#c73536"></i>售罄</span><span><i style="background:#e0ad48"></i>其他</span></div></div><div class="chart-wrap arrival-chart-wrap"><canvas id="arrivalChart" aria-label="依時間顯示成功、售罄與其他請求的曲線"></canvas></div><div class="chart-foot"><span id="arrivalWindow">時間區間 —</span><span id="arrivalPeak">最高 — 請求</span></div><div id="arrivalNote" class="arrival-note"></div><div id="timingDetails" class="mini-help"></div><div class="card-head" style="margin-top:17px"><div><h3>全程延遲分布</h3><p>每筆請求往返時間</p></div><div class="hist-legend"><i></i>請求數</div></div><div class="chart-wrap"><canvas id="latencyChart" aria-label="請求延遲分布圖"></canvas></div><div class="chart-foot"><span id="latencyMin">MIN —</span><span id="percentiles">P50 —　P95 —　P99 —</span><span id="latencyMax">MAX —</span></div><div class="connections"><div class="card-head"><div><h3>連線狀態</h3><p id="connectionCaption">每個圓點代表一個壓測執行緒。</p></div><span id="connectionCount" class="badge">0 條連線</span></div><div id="connectionGrid" class="connection-grid"></div><div class="connection-legend"><span><i style="background:#5b9a7f"></i>成功</span><span><i style="background:var(--red)"></i>售罄</span><span><i style="background:#e0ad48"></i>其他</span><span><i style="background:#e7e5e1"></i>等待</span></div></div><div class="activity"><div class="card-head"><div><h3>請求紀錄</h3><p>最近完成的請求</p></div><span id="eventCount" class="badge">0 筆</span></div><div id="activityList" class="activity-list"><span class="event">按下播放開始回放</span></div></div></div>
           <div id="compareWrap" class="compare hidden"><div class="card-head"><div><h3>測試比較</h3><p>本次頁面載入的壓測資料</p></div></div><table><thead><tr><th>測試</th><th>連線</th><th>成功</th><th>售罄</th><th>平均</th><th>P95</th><th>req/s</th></tr></thead><tbody id="compareRows"></tbody></table></div>
         </article>
       </section>
-    </main>
+    </div>
+    </div>
     <footer class="footer"><span>TicketRush · TRP v1</span><span>資料只在本機瀏覽器處理。</span></footer>
   </main>
   <script>
     (()=>{
       const $=id=>document.getElementById(id),files=$('csvFile'),runs=[],concerts={1:{name:'BLACKPINK Concert',capacity:100,prices:[5800,4880,3880,2880]},2:{name:'Taylor Swift Concert',capacity:50,prices:[6800,5800,4800,3800]},3:{name:'IU World Tour',capacity:80,prices:[4800,3880,2880,1880]}};let pending=null,active=-1,timer=null,cursor=0,replayRows=[],replayActive=false;
+      let playheadMs=0, startedAt=0, stretch=1;
+      const sample = window.ticketRushData;
+      function showSample(key) {
+        if (pending && !window.confirm('捨棄尚未加入的 CSV？')) return;
+        pending = null;
+        $('fileLabel').textContent = '＋ 選擇 CSV 檔案';
+        $('loadMessage').textContent = '';
+        $('upload').open = false;
+        const previous = runs.findIndex(r => r.sample === key);
+        if (previous >= 0) return selectRun(previous);
+        const rows = parseCsv(sample[key]);
+        runs.push({
+          sample: key, name: key === 'even' ? '平均分區' : '特區集中',
+          rows, scenario: 'booking', concert: 2, capacity: 50,
+          elapsed: rows[0].run_elapsed_ms / 1000, arrivalMode: 'flash'
+        });
+        selectRun(runs.length - 1);
+      }
+      function selectWorkers(count) {
+        const rows = sample.scaling.filter(r => r.workers === count);
+        for (const button of $('workerButtons').children)
+          button.setAttribute('aria-pressed', String(Number(button.textContent) === count));
+        const body = $('metrics');
+        body.replaceChildren();
+        for (const row of rows) {
+          const tr = document.createElement('tr');
+          const values = [row.io, fmt(row.mean_req_s, 0) + ' ± ' + fmt(row.sd_req_s, 0),
+            fmt(row.mean_p95_ms), fmt(row.mean_first_p95_ms), fmt(row.mean_later_p95_ms, 3)];
+          for (const value of values) {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            tr.appendChild(cell);
+          }
+          body.appendChild(tr);
+        }
+        const base = rows.find(r => r.io === 'blocking');
+        const epoll = rows.find(r => r.io === 'epoll');
+        function change(metric) {
+          const delta = (epoll[metric] / base[metric] - 1) * 100;
+          return (delta < 0 ? '降低 ' : '提高 ') + fmt(Math.abs(delta), 1) + '%';
+        }
+        $('comparisonResult').textContent = count + ' 個 Worker 時，epoll 相較於 blocking，首次查詢 P95 '
+          + change('mean_first_p95_ms') + '，平均吞吐量' + change('mean_req_s') + '。';
+      }
+      function navigate() {
+        const comparing = location.hash === '#compare';
+        if (comparing && timer) $('replay').click();
+        $('scaling').classList.toggle('hidden', !comparing);
+        $('bookingPanel').classList.toggle('hidden', comparing);
+        $('compareLink').setAttribute('aria-current', comparing ? 'page' : 'false');
+        $('bookingLink').setAttribute('aria-current', comparing ? 'false' : 'page');
+        if (!comparing) render();
+        window.scrollTo(0, 0);
+      }
+      function updateSpeed() {
+        const rows = runs[active].rows;
+        const timed = rows.every(row => Number.isFinite(row.elapsed_ms));
+        const ms = rows.at(-1).elapsed_ms;
+        stretch = timed && ms > 0 && $('slowMotion').checked ? Math.max(1, 8000 / ms) : 1;
+        $('playbackSpeed').textContent = !timed ? '依列序回放' :
+          stretch > 1 ? '慢放至 8 秒，圖表保留實測時間' : '實際速度';
+      }
       const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
       function parseLine(line){let out=[],v='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){v+='"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){out.push(v);v='';}else v+=c;}out.push(v);return out;}
       function parseCsv(text){
@@ -84,41 +182,171 @@
         if(lines.length<2)throw Error('CSV 沒有資料列');
         const headers=parseLine(lines.shift()).map(x=>x.trim()),required=['thread','request','status','latency_us','success'];
         if(required.some(x=>!headers.includes(x)))throw Error('欄位不符，請選擇 TicketRush Client 匯出的 CSV');
-        const ix=Object.fromEntries([...required,'concert_id','zone_id','booking_id','ticket_count','seat_ids','total_price'].map(x=>[x,headers.indexOf(x)]));
+        const ix=Object.fromEntries([...required,'concert_id','zone_id','booking_id','ticket_count','seat_ids','total_price','elapsed_ms','run_elapsed_ms','arrival_mode','scenario','send_ms','connect_ms','worker_pid'].map(x=>[x,headers.indexOf(x)]));
         const rows=lines.map(parseLine).filter(x=>x.length>=headers.length).map(x=>{
-          const success=Number(x[ix.success])===1,seats=ix.seat_ids<0||!x[ix.seat_ids]?[]:x[ix.seat_ids].split(';').map(Number).filter(Number.isFinite);
+          const success=Number(x[ix.success])===1,seats=ix.seat_ids<0||!x[ix.seat_ids]?[]:x[ix.seat_ids].split(';').map(Number).filter(Number.isFinite),eventMs=ix.elapsed_ms<0?null:Number(x[ix.elapsed_ms]),runMs=ix.run_elapsed_ms<0?null:Number(x[ix.run_elapsed_ms]);
           return {thread:Number(x[ix.thread]),request:Number(x[ix.request]),status:x[ix.status].trim(),latency:Number(x[ix.latency_us])/1000,success,
             concert_id:ix.concert_id<0?0:Number(x[ix.concert_id])||0,zone_id:ix.zone_id<0?0:Number(x[ix.zone_id])||0,
             booking_id:ix.booking_id<0?0:Number(x[ix.booking_id])||0,ticket_count:ix.ticket_count<0?(success?Math.max(1,seats.length):0):Number(x[ix.ticket_count])||0,
-            seats,total_price:ix.total_price<0?0:Number(x[ix.total_price])||0};
+            scenario:ix.scenario<0?'':x[ix.scenario].trim(),
+            send_ms:ix.send_ms<0?null:Number(x[ix.send_ms]),
+            connect_ms:ix.connect_ms<0?null:Number(x[ix.connect_ms]),
+            worker_pid:ix.worker_pid<0?0:Number(x[ix.worker_pid]),
+            seats,total_price:ix.total_price<0?0:Number(x[ix.total_price])||0,elapsed_ms:Number.isFinite(eventMs)?eventMs:null,run_elapsed_ms:Number.isFinite(runMs)?runMs:null,arrival_mode:ix.arrival_mode<0?'':x[ix.arrival_mode].trim()};
         }).filter(x=>Number.isFinite(x.thread)&&Number.isFinite(x.latency));
-        if(!rows.length)throw Error('CSV 中找不到有效請求');return rows;
+        if(!rows.length)throw Error('CSV 中找不到有效請求');if(rows.some(x=>x.elapsed_ms!==null))rows.sort((a,b)=>(a.elapsed_ms??Infinity)-(b.elapsed_ms??Infinity));return rows;
       }
-      function acceptFile(file){if(!file)return;file.text().then(text=>{const rows=parseCsv(text),detected=rows.find(x=>x.concert_id)?.concert_id||Number($('concert').value)||2;pending={name:file.name,rows,concert:concerts[detected]?detected:2};$('concert').value=String(pending.concert);$('capacity').value=concerts[pending.concert].capacity;$('fileLabel').textContent=`✓ ${file.name} · ${rows.length} 筆`;$('addRun').disabled=false;$('addRun').textContent='加入測試';if(/query/i.test(file.name))$('scenario').value='query';else $('scenario').value='booking';$('loadMessage').textContent=`已讀取 ${rows.length} 筆請求；${rows.some(x=>x.zone_id)?'CSV 含實際分區與座位資料。':'舊版 CSV 沒有分區欄位，座位圖將以示意方式呈現。'}`;$('loadMessage').style.color='var(--green)';}).catch(err=>{pending=null;$('addRun').disabled=active<0;$('addRun').textContent=active<0?'加入測試':'更新此測試';$('loadMessage').textContent=err.message;$('loadMessage').style.color='var(--red)';});}
+      function acceptFile(file){if(!file)return;file.text().then(text=>{const rows=parseCsv(text),detected=rows.find(x=>x.concert_id)?.concert_id||Number($('concert').value)||2;pending={name:file.name,rows,concert:concerts[detected]?detected:2,arrivalMode:rows.find(x=>x.arrival_mode)?.arrival_mode||''};$('concert').value=String(pending.concert);$('capacity').value=concerts[pending.concert].capacity;const runMs=rows.find(x=>x.run_elapsed_ms!==null)?.run_elapsed_ms,maxEventMs=rows.reduce((max,row)=>Math.max(max,row.elapsed_ms||0),0);$('elapsed').value=Number.isFinite(runMs)?String(runMs/1000):maxEventMs>0?String(maxEventMs/1000):'';$('fileLabel').textContent=`✓ ${file.name} · ${rows.length} 筆`;$('addRun').disabled=false;$('addRun').textContent='加入測試';const recorded = rows[0].scenario;
+        const isQuery = rows.every(row => !row.zone_id && !row.ticket_count && !row.booking_id);
+        $('scenario').value = ['query','booking'].includes(recorded) ? recorded :
+          (isQuery || /query/i.test(file.name) ? 'query' : 'booking');
+        $('loadMessage').textContent=`已讀取 ${rows.length} 筆請求；${rows.some(x=>x.elapsed_ms!==null)?'含實際完成時間，可按時間回放。':'舊版 CSV 未記錄完成時間，事件回放依舊版列序顯示。'}`;$('loadMessage').style.color='var(--green)';}).catch(err=>{pending=null;$('addRun').disabled=active<0;$('addRun').textContent=active<0?'加入測試':'更新此測試';$('loadMessage').textContent=err.message;$('loadMessage').style.color='var(--red)';});}
       files.addEventListener('change',e=>{acceptFile(e.target.files?.[0]);files.value='';});
-      $('heroImport').addEventListener('click',()=>$('csvFile').click());
+      $('heroImport').addEventListener('click',()=>{ $('upload').open=true; files.click(); });
       $('concert').addEventListener('change',()=>{$('capacity').value=concerts[Number($('concert').value)].capacity;});
-      $('addRun').addEventListener('click',()=>{if(pending){const run={name:pending.name,rows:pending.rows,scenario:$('scenario').value,concert:pending.concert||Number($('concert').value)||2,capacity:Number($('capacity').value)||0,elapsed:Number($('elapsed').value)||0};runs.push(run);pending=null;$('fileLabel').textContent='＋ 選擇下一份 CSV';$('loadMessage').textContent='測試已加入，可播放回放或匯入另一份結果比較。';$('loadMessage').style.color='var(--green)';renderRunStrip();selectRun(runs.length-1);return;}if(active>=0){const r=runs[active];r.scenario=$('scenario').value;r.concert=Number($('concert').value)||2;r.capacity=Number($('capacity').value)||0;r.elapsed=Number($('elapsed').value)||0;renderRunStrip();render();$('loadMessage').textContent='目前測試設定已更新。';$('loadMessage').style.color='var(--green)';}});
-      $('replay').addEventListener('click',()=>{if(active<0)return;if(timer){clearInterval(timer);timer=null;$('replay').textContent='▶ 繼續';return;}startReplay();});
+      $('addRun').addEventListener('click',()=>{if(pending){const run={name:pending.name,rows:pending.rows,scenario:$('scenario').value,concert:Number($('concert').value)||pending.concert,capacity:Number($('capacity').value)||0,elapsed:Number($('elapsed').value)||0,arrivalMode:pending.arrivalMode};runs.push(run);pending=null;$('fileLabel').textContent='＋ 選擇下一份 CSV';$('loadMessage').textContent='測試已加入，可播放回放或匯入另一份結果比較。';$('loadMessage').style.color='var(--green)';renderRunStrip();selectRun(runs.length-1);return;}if(active>=0){const r=runs[active];
+        if(r.sample){
+          const edited = {...r, sample:null, name:r.name + '（調整）', cachedStats:null};
+          runs.push(edited);
+          active = runs.length - 1;
+        }
+        const current=runs[active];current.scenario=$('scenario').value;current.concert=Number($('concert').value)||2;current.capacity=Number($('capacity').value)||0;current.elapsed=Number($('elapsed').value)||0;current.cachedStats=null;selectRun(active);$('loadMessage').textContent='目前測試設定已更新。';$('loadMessage').style.color='var(--green)';}});
+      $('replay').addEventListener('click',()=>{if(active<0)return;if(timer){
+          playheadMs=(performance.now()-startedAt)/stretch;
+          clearInterval(timer);
+          timer=null;
+          $('replay').textContent='▶ 繼續';
+          render();
+          return;
+        }startReplay();});
       function renderRunStrip(){const box=$('runStrip');box.innerHTML='';box.classList.toggle('hidden',runs.length===0);runs.forEach((r,i)=>{const b=document.createElement('button');b.className='run-chip'+(i===active?' active':'');b.textContent=`${r.name} · ${r.rows.length} req`;b.onclick=()=>selectRun(i);const x=document.createElement('span');x.className='x';x.textContent='×';x.title='移除此測試';x.onclick=e=>{e.stopPropagation();runs.splice(i,1);if(active===i)active=-1;else if(active>i)active--;renderRunStrip();if(runs.length)selectRun(Math.max(0,active));else showEmpty();};b.appendChild(x);box.appendChild(b);});}
-      function selectRun(i){if(timer){clearInterval(timer);timer=null;}replayActive=false;active=i;const r=runs[i];$('concert').value=String(r.concert||2);$('scenario').value=r.scenario;$('capacity').value=r.capacity||'';$('elapsed').value=r.elapsed||'';$('addRun').disabled=false;$('addRun').textContent='更新此測試';cursor=0;renderRunStrip();$('dashboard').classList.remove('hidden');$('emptyHint').classList.add('hidden');$('reportPanel').classList.remove('hidden');$('replay').disabled=false;$('replay').textContent='▶ 播放';render();}
-      function stats(r){const rows=r.rows,threads=new Set(rows.map(x=>x.thread)).size,ok=rows.filter(x=>x.success).length,sold=rows.filter(x=>/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(x.status)).length,other=rows.length-ok-sold,lat=rows.map(x=>x.latency).sort((a,b)=>a-b),avg=lat.reduce((a,b)=>a+b,0)/(lat.length||1),pct=p=>lat.length?lat[Math.floor((lat.length-1)*p)]:0,ticketsSold=r.scenario==='booking'?rows.filter(x=>x.success).reduce((sum,x)=>sum+(x.ticket_count||x.seats.length||1),0):0;return{threads,requests:rows.length,ok,sold,other,lat,avg,p50:pct(.5),p95:pct(.95),p99:pct(.99),min:lat[0]||0,max:lat[lat.length-1]||0,tps:r.elapsed>0?rows.length/r.elapsed:0,ticketsSold,remaining:r.scenario==='booking'?Math.max(0,r.capacity-ticketsSold):null};}
-      function drawZoneSummary(r,rows){const root=$('zoneSummary');root.innerHTML='';if(r.scenario!=='booking'){root.innerHTML='<div class="zone-stat-empty">並發查詢不會產生分區售票數據。</div>';return;}if(!rows.some(row=>row.zone_id>=1&&row.zone_id<=4)){root.innerHTML='<div class="zone-stat-empty">這份舊版 CSV 沒有記錄分區，無法還原各區訂票與售罄數。</div>';return;}const show=concerts[r.concert]||concerts[2],capacity=Math.max(1,r.capacity||show.capacity),caps=[Math.floor(capacity*.12),Math.floor(capacity*.18),Math.floor(capacity*.30),0];caps[3]=capacity-caps[0]-caps[1]-caps[2];const names=['特區','紅區','黃區','看台'],zones=Array.from({length:4},(_,i)=>({requests:0,success:0,soldout:0,tickets:0}));for(const row of rows){const z=row.zone_id-1;if(z<0||z>=4)continue;zones[z].requests++;if(row.success){zones[z].success++;zones[z].tickets+=row.ticket_count||row.seats.length||1;}else if(/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status))zones[z].soldout++;}root.innerHTML=zones.map((z,i)=>{const remaining=Math.max(0,caps[i]-z.tickets),sold=Math.min(caps[i],z.tickets),percent=Math.min(100,sold/caps[i]*100||0);return `<section class="zone-stat"><div class="zone-stat-head"><strong>${names[i]}</strong><b>${sold} / ${caps[i]} 張</b></div><div class="zone-stat-price">NT$ ${show.prices[i].toLocaleString()}</div><div class="zone-stat-meta"><span>成功 ${z.success} · 售罄 ${z.soldout}</span><strong>剩 ${remaining}</strong></div><div class="zone-stat-track"><div class="zone-stat-fill" style="width:${percent}%"></div></div></section>`;}).join('');}
-      function render(){if(active<0)return;const r=runs[active],s=stats(r),visibleRows=replayActive&&replayRows===r.rows?replayRows.slice(0,cursor):r.rows,visibleBookings=visibleRows.filter(x=>x.success),visibleTickets=r.scenario==='booking'?visibleBookings.reduce((sum,x)=>sum+(x.ticket_count||x.seats.length||1),0):0;$('eventThreads').textContent=`${s.threads} 位`;$('eventTitle').textContent=(concerts[r.concert]||concerts[2]).name;$('eventScenario').textContent=r.scenario==='booking'?'搶票':'並發查詢';$('eventState').textContent=r.scenario==='booking'?'測試完成':'查詢完成';$('eventSaleInfo').textContent=r.scenario==='booking'?`${s.ticketsSold} 張已售 · ${s.remaining} 張剩餘`:`共完成 ${s.requests.toLocaleString()} 次查詢`;$('kpiClients').textContent=s.threads.toLocaleString();$('kpiRequests').textContent=`${s.requests.toLocaleString()} 個請求 · ${r.name}`;$('kpiSuccess').textContent=s.ok.toLocaleString();$('kpiRemain').textContent=r.scenario==='booking'?`剩餘 ${s.remaining} / ${r.capacity} 張票`:'查詢不扣減庫存';$('kpiSold').textContent=s.sold.toLocaleString();$('kpiOther').textContent=`其他結果 ${s.other.toLocaleString()}`;$('kpiAvg').textContent=`${fmt(s.avg)} ms`;$('kpiTps').textContent=s.tps?fmt(s.tps,1):'—';$('kpiDuration').textContent=s.tps?`總耗時 ${fmt(r.elapsed,3)} 秒`:'請填入終端輸出的 elapsed 秒數';$('progressState').textContent=cursor?'重播中':'準備就緒';$('progressFill').style.width=`${s.requests?cursor/s.requests*100:0}%`;$('progressMeta').textContent=`${cursor.toLocaleString()} / ${s.requests.toLocaleString()} 個請求`;$('connectionCount').textContent=`${s.threads} 條連線`;$('eventCount').textContent=`${Math.min(cursor,50)} 筆`;$('latencyMin').textContent=`MIN ${fmt(s.min)} ms`;$('latencyMax').textContent=`MAX ${fmt(s.max)} ms`;$('percentiles').textContent=`P50 ${fmt(s.p50)}　P95 ${fmt(s.p95)}　P99 ${fmt(s.p99)} ms`;$('seatSub').textContent=r.scenario==='booking'?(s.ticketsSold>r.capacity?'成功張數超過設定容量，座位圖依容量上限呈現':'售況依訂單中的實際分區與座位更新'):'查詢測試不會改變座位庫存';$('seatSummary').textContent=r.scenario==='booking'?`${Math.min(visibleTickets,r.capacity)} / ${r.capacity} 張座位已售`:'查詢模式';drawZoneSummary(r,visibleRows);drawSeats(r,visibleBookings);drawConnections(r,s,visibleRows);drawChart(s.lat);renderActivity(cursor?visibleRows.slice(Math.max(0,cursor-12),cursor):[]);renderComparison();}
+      function selectRun(i){if(timer){clearInterval(timer);timer=null;}replayActive=false;playheadMs=0;active=i;const r=runs[i];
+        $('sourceLabel').textContent = r.sample ? sample.date + ' · Linux VM · epoll · 8 Workers' : '本機 CSV · 自訂設定';
+        $('evenDemo').setAttribute('aria-pressed', String(r.sample === 'even'));
+        $('mixedDemo').setAttribute('aria-pressed', String(r.sample === 'mixed'));
+        $('slowMotion').disabled = false;
+        updateSpeed();
+        $('concert').value=String(r.concert||2);$('scenario').value=r.scenario;$('capacity').value=r.capacity||'';$('elapsed').value=r.elapsed||'';$('addRun').disabled=false;$('addRun').textContent='更新此測試';cursor=r.rows.length;renderRunStrip();$('dashboard').classList.remove('hidden');$('emptyHint').classList.add('hidden');$('reportPanel').classList.remove('hidden');$('replay').disabled=false;$('replay').textContent='▶ 播放';render();}
+      function stats(r){if(r.cachedStats)return r.cachedStats;const rows=r.rows,threads=new Set(rows.map(x=>x.thread)).size,ok=rows.filter(x=>x.success).length,sold=rows.filter(x=>/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(x.status)).length,other=rows.length-ok-sold,lat=rows.map(x=>x.latency).sort((a,b)=>a-b),avg=lat.reduce((a,b)=>a+b,0)/(lat.length||1),pct=p=>lat.length?lat[Math.floor((lat.length-1)*p)]:0,ticketsSold=r.scenario==='booking'?rows.filter(x=>x.success).reduce((sum,x)=>sum+(x.ticket_count||x.seats.length||1),0):0;return r.cachedStats={threads,requests:rows.length,ok,sold,other,lat,avg,p50:pct(.5),p95:pct(.95),p99:pct(.99),min:lat[0]||0,max:lat[lat.length-1]||0,tps:r.elapsed>0?rows.length/r.elapsed:0,ticketsSold,remaining:r.scenario==='booking'?Math.max(0,r.capacity-ticketsSold):null};}
+      function drawZoneSummary(r,rows){const root=$('zoneSummary');root.innerHTML='';if(r.scenario!=='booking'){root.innerHTML='<div class="zone-stat-empty">並發查詢不會產生分區售票數據。</div>';return;}if(!rows.length&&replayActive){root.innerHTML='<div class="zone-stat-empty">回放開始後會依完成時間更新分區需求與售況。</div>';return;}if(!rows.some(row=>row.zone_id>=1&&row.zone_id<=4)){root.innerHTML='<div class="zone-stat-empty">這份舊版 CSV 沒有記錄分區，無法還原各區訂票與售罄數。</div>';return;}const show=concerts[r.concert]||concerts[2],capacity=Math.max(1,r.capacity||show.capacity),caps=[Math.floor(capacity*.12),Math.floor(capacity*.18),Math.floor(capacity*.30),0];caps[3]=capacity-caps[0]-caps[1]-caps[2];const names=['特區','紅區','黃區','看台'],zones=Array.from({length:4},(_,i)=>({requests:0,success:0,soldout:0,tickets:0}));for(const row of rows){const z=row.zone_id-1;if(z<0||z>=4)continue;zones[z].requests++;if(row.success){zones[z].success++;zones[z].tickets+=row.ticket_count||row.seats.length||1;}else if(/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status))zones[z].soldout++;}root.innerHTML=zones.map((z,i)=>{const remaining=Math.max(0,caps[i]-z.tickets),sold=Math.min(caps[i],z.tickets),percent=Math.min(100,sold/caps[i]*100||0),soldoutRate=z.requests?Math.round(z.soldout/z.requests*100):0;return `<section class="zone-stat"><div class="zone-stat-head"><strong>${names[i]}</strong><b>${sold} / ${caps[i]} 張</b></div><div class="zone-stat-price">NT$ ${show.prices[i].toLocaleString()}</div><div class="zone-stat-demand">需求 ${z.requests} 次 · 售罄率 ${soldoutRate}%</div><div class="zone-stat-meta"><span>成功 ${z.success} · 售罄 ${z.soldout}</span><strong>剩 ${remaining}</strong></div><div class="zone-stat-track"><div class="zone-stat-fill" style="width:${percent}%"></div></div></section>`;}).join('');}
+      function render(){if(active<0)return;const r=runs[active],s=stats(r),visibleRows=replayActive&&replayRows===r.rows?replayRows.slice(0,cursor):r.rows,visibleBookings=visibleRows.filter(x=>x.success),visibleTickets=r.scenario==='booking'?visibleBookings.reduce((sum,x)=>sum+(x.ticket_count||x.seats.length||1),0):0,arrivalLabel=r.arrivalMode==='ramp'?'漸進進場':r.arrivalMode==='batches'?'分批進場':r.arrivalMode==='flash'?'瞬間開搶':'舊版資料';$('eventThreads').textContent=`${s.threads} 位`;$('eventTitle').textContent=(concerts[r.concert]||concerts[2]).name;$('eventScenario').textContent=`${r.scenario==='booking'?'搶票':'並發查詢'} · ${arrivalLabel}`;$('eventState').textContent=r.scenario==='booking'?'測試完成':'查詢完成';$('eventSaleInfo').textContent=r.scenario==='booking'?`${s.ticketsSold} 張已售 · ${s.remaining} 張剩餘`:`共完成 ${s.requests.toLocaleString()} 次查詢`;$('kpiClients').textContent=s.threads.toLocaleString();$('kpiRequests').textContent=`${s.requests.toLocaleString()} 個請求 · ${r.name}`;$('successLabel').textContent=r.scenario==='booking'?'成功訂票':'成功查詢';
+        $('soldLabel').textContent=r.scenario==='booking'?'售罄或票數不足':'查詢失敗';
+        const successCount=visibleBookings.length;
+        const soldCount=visibleRows.filter(x=>/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(x.status)).length;
+        const remaining=Math.max(0,r.capacity-visibleTickets);
+        if(replayActive){
+          $('eventState').textContent=timer?'回放中':'已暫停';
+          $('eventSaleInfo').textContent=r.scenario==='booking'?visibleTickets+' 張已售 · '+remaining+' 張剩餘':'已完成 '+visibleRows.length+' 次查詢';
+        }
+        $('kpiSuccess').textContent=successCount.toLocaleString();$('kpiRemain').textContent=r.scenario==='booking'?`剩餘 ${remaining} / ${r.capacity} 張票`:'查詢不扣減庫存';$('kpiSold').textContent=(r.scenario==='booking'?soldCount:visibleRows.length-successCount).toLocaleString();$('kpiOther').textContent=`其他結果 ${(visibleRows.length-successCount-soldCount).toLocaleString()}`;$('kpiAvg').textContent=`${fmt(s.avg)} ms`;$('kpiTps').textContent=s.tps?fmt(s.tps,1):'—';$('kpiDuration').textContent=s.tps?`總耗時 ${fmt(r.elapsed,3)} 秒`:'請填入終端輸出的 elapsed 秒數';$('progressState').textContent=timer?'回放中':replayActive?'已暫停':cursor===s.requests?(replayRows===r.rows?'回放完成':'全部結果'):'準備就緒';$('progressFill').style.width=`${s.requests?cursor/s.requests*100:0}%`;$('progressMeta').textContent=`${cursor.toLocaleString()} / ${s.requests.toLocaleString()} 個請求`;$('connectionCount').textContent=`${s.threads} 條連線`;$('eventCount').textContent=`${Math.min(visibleRows.length,12)} 筆`;$('latencyMin').textContent=`MIN ${fmt(s.min)} ms`;$('latencyMax').textContent=`MAX ${fmt(s.max)} ms`;$('percentiles').textContent=`P50 ${fmt(s.p50)}　P95 ${fmt(s.p95)}　P99 ${fmt(s.p99)} ms`;$('seatSub').textContent=r.scenario==='booking'?(s.ticketsSold>r.capacity?'成功張數超過設定容量，座位圖依容量上限呈現':'售況依訂單中的實際分區與座位更新'):'查詢測試不會改變座位庫存';$('seatSummary').textContent=r.scenario==='booking'?`${Math.min(visibleTickets,r.capacity)} / ${r.capacity} 張座位已售`:'查詢模式';drawZoneSummary(r,visibleRows);drawSeats(r,visibleBookings);drawConnections(r,s,visibleRows);drawArrivalTimeline(visibleRows);drawTiming(visibleRows);drawChart(s.lat);renderActivity(visibleRows.slice(Math.max(0,visibleRows.length-12),visibleRows.length));renderComparison();}
       function drawSeats(r,bookingRows){const root=$('seatGrid');root.innerHTML='';if(r.scenario!=='booking'){root.innerHTML='<div class="seat-empty">查詢測試沒有訂票事件，座位未變動。</div>';return;}const n=Math.max(1,Math.min(200,r.capacity||50)),show=concerts[r.concert]||concerts[2],zoneCaps=[Math.floor(n*.12),Math.floor(n*.18),Math.floor(n*.30),0];zoneCaps[3]=n-zoneCaps[0]-zoneCaps[1]-zoneCaps[2];const starts=[0,zoneCaps[0],zoneCaps[0]+zoneCaps[1],zoneCaps[0]+zoneCaps[1]+zoneCaps[2]],offset=[0,0,0,0],soldByZone=[0,0,0,0,0],soldSeats=new Set();let hasZoneData=false,hasSeatData=false;for(const row of bookingRows){if(row.zone_id>=1&&row.zone_id<=4){hasZoneData=true;soldByZone[row.zone_id]+=row.seats.length||row.ticket_count||1;}if(row.seats.length){hasSeatData=true;row.seats.forEach(id=>soldSeats.add(id));}}
         let seed=Array.from(`${r.name}:${r.concert}`).reduce((h,ch)=>Math.imul(h^ch.charCodeAt(0),16777619)>>>0,2166136261);function priority(id,salt=0){let x=Math.imul(id+seed+Math.imul(salt+1,0x45d9f3b),0x45d9f3b)>>>0;x=Math.imul(x^(x>>>16),0x45d9f3b)>>>0;return (x^(x>>>16))>>>0;}function fillRandomZone(zone,sold){const cap=zoneCaps[zone-1],ids=Array.from({length:cap},(_,i)=>starts[zone-1]+i+1).sort((a,b)=>priority(a,zone)-priority(b,zone));ids.slice(0,Math.min(cap,sold)).forEach(id=>soldSeats.add(id));}
         if(hasZoneData&&!hasSeatData){for(let z=1;z<=4;z++)fillRandomZone(z,soldByZone[z]);}else if(!hasZoneData){const total=Math.min(n,bookingRows.reduce((sum,row)=>sum+(row.seats.length||row.ticket_count||1),0)),ids=Array.from({length:n},(_,i)=>i+1).sort((a,b)=>priority(a)-priority(b));ids.slice(0,total).forEach(id=>soldSeats.add(id));}
         const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('class','venue-map');svg.setAttribute('viewBox','0 0 700 500');svg.setAttribute('role','img');svg.setAttribute('aria-label',`${show.name} 座位分區與票價`);function add(tag,attrs={},txt=''){const node=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,v));if(txt)node.textContent=txt;svg.appendChild(node);return node;}function label(x,y,value,cls='venue-label'){add('text',{x,y,class:cls},value);}function state(count,sold){return !sold?'':sold>=count?' sold':' partial';}function block(x,y,w,h,cls,name,price,count,zoneId){let sold=0;for(let i=0;i<count;i++)if(soldSeats.has(starts[zoneId-1]+offset[zoneId-1]+i+1))sold++;const status=state(count,sold),node=add('rect',{x,y,width:w,height:h,rx:1,class:`venue-sector ${cls}${status}`,title:`${name}｜NT$ ${price.toLocaleString()}｜${sold}/${count} 張已售`});const textClass=status?'venue-label sold-label':'venue-label';label(x+w/2,y+h/2-7,name,textClass);label(x+w/2,y+h/2+9,price.toLocaleString(),textClass);offset[zoneId-1]+=count;return node;}function split(total,parts){return Array.from({length:parts},(_,i)=>Math.floor(total/parts)+(i<total%parts?1:0));}
         add('rect',{x:235,y:12,width:230,height:66,rx:2,class:'venue-stage'});label(350,45,'STAGE','venue-stage-label');const vip=split(zoneCaps[0],6),side=split(zoneCaps[1],8);for(let row=0;row<2;row++)for(let col=0;col<3;col++)block(244+col*72,98+row*70,68,65,'venue-vip','特區',show.prices[0],vip[row*3+col],1);for(let sideIdx=0;sideIdx<2;sideIdx++)for(let row=0;row<4;row++)block(sideIdx?612:24,100+row*48,64,43,'venue-side','紅區',show.prices[1],side[sideIdx*4+row],2);
-        const cx=350,cy=140;function point(rad,deg){const a=deg*Math.PI/180;return[cx+rad*Math.cos(a),cy+rad*Math.sin(a)];}function path(ro,ri,a0,a1){const p1=point(ro,a0),p2=point(ro,a1),p3=point(ri,a1),p4=point(ri,a0);return `M${p1} A${ro},${ro} 0 0 1 ${p2} L${p3} A${ri},${ri} 0 0 0 ${p4} Z`;}const tiers=[{name:'黃區',outer:204,inner:166,cls:'gold1',price:show.prices[2],zone:3,num:5},{name:'黃區',outer:245,inner:207,cls:'gold2',price:show.prices[2],zone:3,num:6},{name:'看台',outer:286,inner:248,cls:'gold3',price:show.prices[3],zone:4,num:7},{name:'看台',outer:327,inner:289,cls:'gold4',price:show.prices[3],zone:4,num:8}],zone3=split(zoneCaps[2],11),zone4=split(zoneCaps[3],15);let zi3=0,zi4=0;for(const tier of tiers){for(let j=0;j<tier.num;j++){const counts=tier.zone===3?zone3:zone4,count=tier.zone===3?counts[zi3++]:counts[zi4++],a0=45+j*90/tier.num,a1=45+(j+1)*90/tier.num,mid=(a0+a1)/2,[x,y]=point((tier.outer+tier.inner)/2,mid),zoneOffset=offset[tier.zone-1],countSold=Array.from({length:count},(_,i)=>soldSeats.has(starts[tier.zone-1]+zoneOffset+i+1)).filter(Boolean).length,status=state(count,countSold),group=add('g',{class:`venue-sector${status}`});offset[tier.zone-1]+=count;const seg=document.createElementNS(ns,'path');seg.setAttribute('d',path(tier.outer,tier.inner,a0,a1));seg.setAttribute('class',`venue-arc ${tier.cls}`);seg.setAttribute('title',`${tier.name} ${j+1}區｜NT$ ${tier.price.toLocaleString()}｜${countSold}/${count} 張已售`);group.appendChild(seg);for(const [dy,value] of [[-5,tier.name],[8,tier.price.toLocaleString()]]){const txt=document.createElementNS(ns,'text');txt.setAttribute('x',x);txt.setAttribute('y',y+dy);txt.setAttribute('class',`venue-label ${tier.num>10?'venue-small':''}${status?' sold-label':''}`);txt.setAttribute('transform',`rotate(${mid-90} ${x} ${y})`);txt.textContent=value;group.appendChild(txt);}}}add('rect',{x:315,y:248,width:70,height:28,rx:2,fill:'#888'});label(350,262,'控台','venue-label venue-small');root.appendChild(svg);const note=$('seatMapNote');if(note)note.textContent=hasSeatData?`${show.name}｜已售座位依 Client CSV 中的實際分區與座位編號顯示。`:hasZoneData?`${show.name}｜分區售出票數來自 CSV；分區內座位位置為示意。`:`${show.name}｜舊版 CSV 未記錄分區與座位，座位分布為示意。`;}
+        const cx=350,cy=140;function point(rad,deg){const a=deg*Math.PI/180;return[cx+rad*Math.cos(a),cy+rad*Math.sin(a)];}function path(ro,ri,a0,a1){const p1=point(ro,a0),p2=point(ro,a1),p3=point(ri,a1),p4=point(ri,a0);return `M${p1} A${ro},${ro} 0 0 1 ${p2} L${p3} A${ri},${ri} 0 0 0 ${p4} Z`;}const tiers=[{name:'黃區',outer:204,inner:166,cls:'gold1',price:show.prices[2],zone:3,num:5},{name:'黃區',outer:245,inner:207,cls:'gold2',price:show.prices[2],zone:3,num:6},{name:'看台',outer:286,inner:248,cls:'gold3',price:show.prices[3],zone:4,num:7},{name:'看台',outer:327,inner:289,cls:'gold4',price:show.prices[3],zone:4,num:8}],zone3=split(zoneCaps[2],11),zone4=split(zoneCaps[3],15);let zi3=0,zi4=0;for(const tier of tiers){for(let j=0;j<tier.num;j++){const counts=tier.zone===3?zone3:zone4,count=tier.zone===3?counts[zi3++]:counts[zi4++],a0=45+j*90/tier.num,a1=45+(j+1)*90/tier.num,mid=(a0+a1)/2,[x,y]=point((tier.outer+tier.inner)/2,mid),zoneOffset=offset[tier.zone-1],countSold=Array.from({length:count},(_,i)=>soldSeats.has(starts[tier.zone-1]+zoneOffset+i+1)).filter(Boolean).length,status=state(count,countSold),group=add('g',{class:`venue-sector${status}`});offset[tier.zone-1]+=count;const seg=document.createElementNS(ns,'path');seg.setAttribute('d',path(tier.outer,tier.inner,a0,a1));seg.setAttribute('class',`venue-arc ${tier.cls}`);seg.setAttribute('title',`${tier.name} ${j+1}區｜NT$ ${tier.price.toLocaleString()}｜${countSold}/${count} 張已售`);group.appendChild(seg);for(const [dy,value] of [[-5,tier.name],[8,tier.price.toLocaleString()]]){const txt=document.createElementNS(ns,'text');txt.setAttribute('x',x);txt.setAttribute('y',y+dy);txt.setAttribute('class',`venue-label ${tier.num>10?'venue-small':''}${status?' sold-label':''}`);txt.setAttribute('transform',`rotate(${mid-90} ${x} ${y})`);txt.textContent=value;group.appendChild(txt);}}}add('rect',{x:315,y:248,width:70,height:28,rx:2,fill:'#888'});label(350,262,'控台','venue-label venue-small');root.appendChild(svg);const note=$('seatMapNote');if(note)note.textContent=!bookingRows.length&&replayActive?`${show.name}｜回放開始後會依完成時間標示座位。`:hasSeatData?`${show.name}｜已售座位依 Client CSV 中的實際分區與座位編號顯示。`:hasZoneData?`${show.name}｜分區售出票數來自 CSV；分區內座位位置為示意。`:`${show.name}｜舊版 CSV 未記錄分區與座位，座位分布為示意。`;}
 
       function drawConnections(r,s,seen){const grid=$('connectionGrid');grid.innerHTML='';const outcomes=new Map();for(const row of seen)outcomes.set(row.thread,row.success?'ok':/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status)?'fail':'other');for(let i=0;i<s.threads;i++){const d=document.createElement('i');d.className='connection '+(outcomes.get(i)||'pending');if(cursor&&i===seen.at(-1)?.thread)d.classList.add('pulse');d.title=`Client ${i+1} · ${outcomes.get(i)||'等待結果'}`;grid.appendChild(d);} $('connectionCaption').textContent=r.scenario==='booking'?'綠色為成功、紅色為售罄，每點代表一條壓測連線。':'每點代表一條並發查詢連線。';}
-      function drawChart(values){const c=$('latencyChart'),rect=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(300,rect.width),h=Math.max(180,rect.height);c.width=w*dpr;c.height=h*dpr;const ctx=c.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const pad={l:36,r:8,t:12,b:28},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;if(!values.length)return;const max=values.reduce((a,b)=>Math.max(a,b),1),bins=12,counts=Array(bins).fill(0);for(const v of values)counts[Math.min(bins-1,Math.floor(v/max*bins))]++;const top=Math.max(...counts,1);ctx.font='9px system-ui';ctx.textAlign='right';for(let j=0;j<=4;j++){const y=pad.t+ch-j*ch/4;ctx.strokeStyle='#ece8e3';ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillStyle='#888f95';ctx.fillText(Math.round(top*j/4),pad.l-6,y+3);}const gap=5,bw=(cw-gap*(bins-1))/bins;counts.forEach((v,i)=>{const bh=v/top*(ch-8),x=pad.l+i*(bw+gap),y=pad.t+ch-bh,grad=ctx.createLinearGradient(0,y,0,pad.t+ch);grad.addColorStop(0,'#e77868');grad.addColorStop(1,'#bd3038');ctx.fillStyle=grad;ctx.beginPath();ctx.roundRect(x,y,bw,bh,4);ctx.fill();ctx.fillStyle='#888f95';ctx.textAlign='center';ctx.fillText(`${(i*max/bins).toFixed(0)}`,x+bw/2,h-9);});ctx.textAlign='left';ctx.fillStyle='#888f95';ctx.fillText('請求數',pad.l,9);}
-      function renderActivity(rows){const list=$('activityList');if(!rows.length){list.innerHTML='<span class="event">按下播放開始回放</span>';return;}list.innerHTML='';rows.slice().reverse().forEach(row=>{const e=document.createElement('span'),isSold=/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status);e.className='event '+(row.success?'ok':isSold?'fail':'other');e.textContent=`Client ${row.thread+1} · ${row.success?'訂票成功':isSold?'售罄':'其他'} · ${fmt(row.latency,1)} ms`;list.appendChild(e);});}
+      function drawArrivalTimeline(rows){const c=$('arrivalChart'),rect=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(240,rect.width),h=Math.max(130,rect.height),ctx=c.getContext('2d');c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const all=active>=0?runs[active].rows:rows,timed=all.filter(x=>Number.isFinite(x.elapsed_ms));if(!timed.length){$('arrivalWindow').textContent='時間區間 —';$('arrivalPeak').textContent='最高 — 請求';$('arrivalNote').textContent='這份舊版 CSV 沒有請求完成時間，無法呈現完成時間分布。';return;}const maxMs=Math.max(1,timed.reduce((max,row)=>Math.max(max,row.elapsed_ms),0)),bucketMs=Math.ceil(maxMs/20*1000)/1000,bins=Math.floor(maxMs/bucketMs)+1,counts=Array.from({length:bins},()=>[0,0,0]),visible=rows.filter(x=>Number.isFinite(x.elapsed_ms));for(const row of visible){const index=Math.min(bins-1,Math.floor(row.elapsed_ms/bucketMs));counts[index][row.success?0:/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status)?1:2]++;}const top=Math.max(1,...counts.map(x=>x[0]+x[1]+x[2])),pad={l:34,r:8,t:8,b:25},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;ctx.font='11px system-ui';ctx.textAlign='right';for(let i=0;i<=3;i++){const y=pad.t+ch-i*ch/3;ctx.strokeStyle='#ece8e3';ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillStyle='#888f95';ctx.fillText(String(Math.round(top*i/3)),pad.l-5,y+3);}const gap=bins>35?2:4,bw=Math.max(1,(cw-gap*(bins-1))/bins);counts.forEach((parts,i)=>{let bottom=pad.t+ch;for(const [count,color] of [[parts[0],'#5b9a7f'],[parts[1],'#c73536'],[parts[2],'#e0ad48']]){const bh=count/top*ch;if(bh>0){ctx.fillStyle=color;ctx.fillRect(pad.l+i*(bw+gap),bottom-bh,bw,bh);bottom-=bh;}}});ctx.fillStyle='#888f95';ctx.textAlign='center';for(const i of [...new Set([0,Math.floor((bins-1)/2),bins-1])]){ctx.textAlign=i===0?'left':i===bins-1?'right':'center';ctx.fillText(`${maxMs<1000?fmt(i*bucketMs,2)+'ms':fmt(i*bucketMs/1000,2)+'s'}`,pad.l+i*(bw+gap)+bw/2,h-7);}const peak=Math.max(...counts.map(x=>x[0]+x[1]+x[2]));$('arrivalWindow').textContent=`每 ${bucketMs<1000?fmt(bucketMs,3)+' ms':fmt(bucketMs/1000,2)+' 秒'} 分組`;$('arrivalPeak').textContent=`最高 ${peak} 次 / 區間`;$('arrivalNote').textContent=visible.length?`已顯示 ${visible.length} / ${all.length} 筆完成事件，依 CSV 實際完成時間排序。`:'等待第一筆請求完成…';}
+      function drawChart(values){const c=$('latencyChart'),rect=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(240,rect.width),h=Math.max(180,rect.height);c.width=w*dpr;c.height=h*dpr;const ctx=c.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);const pad={l:36,r:8,t:12,b:28},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;if(!values.length)return;const max=values.reduce((a,b)=>Math.max(a,b),1),bins=12,counts=Array(bins).fill(0);for(const v of values)counts[Math.min(bins-1,Math.floor(v/max*bins))]++;const top=Math.max(...counts,1);ctx.font='11px system-ui';ctx.textAlign='right';for(let j=0;j<=4;j++){const y=pad.t+ch-j*ch/4;ctx.strokeStyle='#ece8e3';ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillStyle='#888f95';ctx.fillText(Math.round(top*j/4),pad.l-6,y+3);}const gap=5,bw=(cw-gap*(bins-1))/bins;counts.forEach((v,i)=>{const bh=v/top*(ch-8),x=pad.l+i*(bw+gap),y=pad.t+ch-bh,grad=ctx.createLinearGradient(0,y,0,pad.t+ch);grad.addColorStop(0,'#e77868');grad.addColorStop(1,'#bd3038');ctx.fillStyle=grad;ctx.beginPath();ctx.roundRect(x,y,bw,bh,4);ctx.fill();ctx.fillStyle='#888f95';ctx.textAlign='center';if(i%2===0)ctx.fillText((i*max/bins).toFixed(max<12?1:0),x+bw/2,h-9);});ctx.textAlign='left';ctx.fillStyle='#888f95';ctx.fillText('請求數',pad.l,9);ctx.fillText('ms',w-21,h-9);}
+      function renderActivity(rows){const list=$('activityList');if(!rows.length){list.innerHTML='<span class="event">按下播放開始回放</span>';return;}list.innerHTML='';rows.slice().reverse().forEach(row=>{const e=document.createElement('span'),isSold=/SOLD_OUT|INSUFFICIENT_TICKETS/i.test(row.status);e.className='event '+(row.success?'ok':isSold?'fail':'other');e.textContent=`Client ${row.thread+1} · ${row.success?(runs[active].scenario==='query'?'查詢成功':'訂票成功'):isSold?'售罄或票數不足':'其他'} · ${fmt(row.latency,1)} ms`;list.appendChild(e);});}
       function renderComparison(){const wrap=$('compareWrap'),body=$('compareRows');wrap.classList.toggle('hidden',runs.length<2);body.innerHTML='';runs.forEach(r=>{const s=stats(r),tr=document.createElement('tr');[`${r.name} · ${(concerts[r.concert]||concerts[2]).name}`,`${s.threads}`,`${s.ok}`,`${s.sold}`,`${fmt(s.avg)} ms`,`${fmt(s.p95)} ms`,s.tps?fmt(s.tps,1):'—'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});body.appendChild(tr);});}
-      function startReplay(){const r=runs[active];if(replayRows!==r.rows||cursor>=r.rows.length){replayRows=r.rows;cursor=0;}$('replay').textContent='Ⅱ 暫停';replayActive=true;render();const step=Math.max(1,Math.ceil(replayRows.length/180));timer=setInterval(()=>{cursor=Math.min(replayRows.length,cursor+step);if(cursor>=replayRows.length){clearInterval(timer);timer=null;replayActive=false;$('replay').textContent='↻ 重新播放';$('progressState').textContent='回放完成';}render();},45);}
-      function showEmpty(){$('dashboard').classList.add('hidden');$('runStrip').classList.add('hidden');$('emptyHint').classList.remove('hidden');$('reportPanel').classList.add('hidden');active=-1;}
-      const drop=$('.file-picker');drop.addEventListener('dragover',e=>{e.preventDefault();drop.style.borderColor='var(--red)';});drop.addEventListener('dragleave',()=>drop.style.borderColor='');drop.addEventListener('drop',e=>{e.preventDefault();drop.style.borderColor='';acceptFile(e.dataTransfer.files?.[0]);});window.addEventListener('resize',()=>{if(active>=0)drawChart(stats(runs[active]).lat);});
+      function drawTiming(rows) {
+        const workers = new Map();
+        let first = Infinity, last = 0, total = 0;
+        const clients = new Set();
+        for (const row of rows) {
+          if (Number.isFinite(row.send_ms)) {
+            first = Math.min(first, row.send_ms);
+            last = Math.max(last, row.send_ms);
+          }
+          if (Number.isFinite(row.connect_ms) && !clients.has(row.thread)) {
+            total += row.connect_ms;
+            clients.add(row.thread);
+          }
+          if (row.worker_pid > 0) workers.set(row.worker_pid, (workers.get(row.worker_pid) || 0) + 1);
+        }
+        const details = [];
+        if (clients.size) details.push('平均建連 ' + fmt(total / clients.size, 3) + ' ms');
+        if (Number.isFinite(first)) details.push('發送區間 ' + fmt(first) + '～' + fmt(last) + ' ms');
+        if (workers.size) details.push('Worker 請求數（PID / 次） ' +
+          Array.from(workers, ([pid, count]) => pid + ' / ' + count).join('、'));
+        $('timingDetails').textContent = details.join(' ｜ ');
+      }
+      function startReplay() {
+        const rows = runs[active].rows;
+        if (replayRows !== rows || cursor >= rows.length) {
+          replayRows = rows;
+          cursor = 0;
+          playheadMs = 0;
+        }
+        const timed = rows.every(row => Number.isFinite(row.elapsed_ms));
+        const step = Math.max(1, Math.ceil(rows.length / 180));
+        updateSpeed();
+        $('slowMotion').disabled = true;
+        startedAt = performance.now() - playheadMs * stretch;
+        replayActive = true;
+        $('replay').textContent = 'Ⅱ 暫停';
+        function advance() {
+          const previous = cursor;
+          playheadMs = (performance.now() - startedAt) / stretch;
+          if (timed) {
+            while (cursor < rows.length && rows[cursor].elapsed_ms <= playheadMs) cursor++;
+          } else {
+            cursor = Math.min(rows.length, cursor + step);
+          }
+          if (cursor === rows.length) {
+            clearInterval(timer);
+            timer = null;
+            replayActive = false;
+            $('slowMotion').disabled = false;
+            $('replay').textContent = '↻ 重新播放';
+          }
+          if (cursor !== previous) render();
+        }
+        timer = setInterval(advance, timed ? 16 : 45);
+        render();
+      }
+      function showEmpty() {
+        clearInterval(timer);
+        timer = null;
+        replayActive = false;
+        replayRows = [];
+        cursor = 0;
+        active = -1;
+        $('sourceLabel').textContent = '本機 CSV';
+        $('eventTitle').textContent = 'TicketRush 演唱會售票';
+        $('eventScenario').textContent = '等待載入';
+        $('eventThreads').textContent = '—';
+        $('eventState').textContent = '尚未載入測試';
+        $('eventSaleInfo').textContent = '請選擇一份壓測 CSV';
+        $('playbackSpeed').textContent = '';
+        $('slowMotion').disabled = false;
+        for (const id of ['evenDemo','mixedDemo']) $(id).setAttribute('aria-pressed', 'false');
+        $('replay').disabled = true;
+        $('replay').textContent = '▶ 播放';
+        $('addRun').disabled = !pending;
+        $('addRun').textContent = '加入測試';
+        $('dashboard').classList.add('hidden');
+        $('runStrip').classList.add('hidden');
+        $('emptyHint').classList.remove('hidden');
+        $('reportPanel').classList.add('hidden');
+      }
+      const drop=document.querySelector('.upload-wrap');drop.addEventListener('dragover',e=>{e.preventDefault();$('fileLabel').style.borderColor='var(--red)';});drop.addEventListener('dragleave',()=>$('fileLabel').style.borderColor='');drop.addEventListener('drop',e=>{e.preventDefault();$('fileLabel').style.borderColor='';acceptFile(e.dataTransfer.files?.[0]);});window.addEventListener('resize',()=>{if(active>=0)render();});
+      $('evenDemo').onclick = () => showSample('even');
+      $('mixedDemo').onclick = () => showSample('mixed');
+      $('slowMotion').onchange = () => { if (active >= 0) updateSpeed(); };
+      $('scalingSource').textContent = sample.date + ' · Linux VM · TCP loopback';
+      for (const count of new Set(sample.scaling.map(row => row.workers))) {
+        const button = document.createElement('button');
+        button.textContent = count;
+        button.onclick = () => selectWorkers(count);
+        $('workerButtons').appendChild(button);
+      }
+      selectWorkers(4);
+      showSample('even');
+      window.addEventListener('hashchange', navigate);
+      navigate();
     })();
   </script>
 </body>

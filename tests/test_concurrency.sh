@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p results
+mode=${1:-blocking}
+echo "Integration test: $mode"
+mkdir -p results/runs
+run_dir=$(mktemp -d "results/runs/test.$mode.XXXXXXXX")
+echo "Results in $run_dir"
 port=$((20000 + $$ % 20000))
-log="/tmp/ticketrush-server-$$.log"
+log="$run_dir/server.log"
 start_server() {
-    ./bin/server --port "$port" --workers 8 >"$log" 2>&1 & server_pid=$!
+    local count=8
+    if [[ ${1:-} == --workers ]]; then count=$2; shift 2; fi
+    ./bin/server --port "$port" --workers "$count" --io "$mode" "$@" >"$log" 2>&1 & server_pid=$!
     for _ in $(seq 1 50); do
-        if ./bin/client --host 127.0.0.1 --port "$port" --stress --threads 1 --requests 1 --scenario query --concert 2 >/dev/null 2>&1; then return 0; fi
+        kill -0 "$server_pid" || { cat "$log"; return 1; }
+        if ./bin/client --port "$port" --monitor --once 2>/dev/null |
+            grep "workers=$count/$count .*inventory=PASS" >/dev/null; then return 0; fi
         sleep 0.1
     done
     cat "$log"; return 1
 }
 stop_server() {
     kill -TERM "$server_pid" 2>/dev/null || true
-    wait "$server_pid" 2>/dev/null || true
+    wait "$server_pid"
+    grep -q 'workers reaped' "$log"
     grep -q 'all inventory and seat invariants hold' "$log"
     grep -q 'shared memory removed' "$log"
 }
 cleanup() { if kill -0 "$server_pid" 2>/dev/null; then kill -TERM "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi; }
 trap cleanup EXIT
 start_server
-out=$(./bin/client --host 127.0.0.1 --port "$port" --stress --threads 100 --requests 1 --concert 2 --quantity 1 --scenario booking --csv results/concurrency_100.csv)
+out=$(./bin/client --host 127.0.0.1 --port "$port" --stress --threads 100 --requests 1 --concert 2 --quantity 1 --scenario booking --csv "$run_dir/concurrency_100.csv")
 printf '%s\n' "$out"
 grep -q 'connections=100 completed=100' <<<"$out"
 grep -q 'success=50 sold_out=50 other=0' <<<"$out"
@@ -36,10 +45,85 @@ duplicates=$(grep 'booking=' <<<"$audit" | sed 's/.* seats=//' | tr ',' '\n' | s
 ./bin/test_timeout 127.0.0.1 "$port"
 interactive_out=$( { sleep 6; printf 'list\nquit\n'; } | ./bin/client --host 127.0.0.1 --port "$port" --interactive)
 grep -q 'BLACKPINK Concert' <<<"$interactive_out"
-! grep -q 'Reconnected after idle timeout' <<<"$interactive_out"
+if grep -q 'Reconnected after idle timeout' <<<"$interactive_out"; then exit 1; fi
+
+# Kill one child owned by this test server and verify replacement and inventory.
+victim=$(ps -o pid= --ppid "$server_pid" | awk 'NR == 1 {print $1}')
+[[ "$victim" =~ ^[0-9]+$ ]]
+kill -KILL "$victim"
+monitor() { ./bin/client --host 127.0.0.1 --port "$port" --monitor --once; }
+for _ in $(seq 1 50); do
+    if snapshot=$(monitor) && grep -q 'workers=8/8 .*restarts=1 inventory=PASS' <<<"$snapshot"; then break; fi
+    sleep 0.1
+done
+echo "$snapshot"
+grep -q 'workers=8/8 .*restarts=1 inventory=PASS' <<<"$snapshot"
+grep -q 'bookings=50 cancellations=0 sold_out=50' <<<"$snapshot"
+if grep -q "pid=$victim " <<<"$snapshot"; then exit 1; fi
+
+# Leave a partial TRP header in a live socket. Shutdown must interrupt recv.
+exec 9<>"/dev/tcp/127.0.0.1/$port"
+printf 'TR' >&9
+for _ in $(seq 1 30); do
+    if snapshot=$(monitor) && grep -q 'busy=1 ' <<<"$snapshot"; then break; fi
+    sleep 0.1
+done
+grep -q 'busy=1 ' <<<"$snapshot"
+started=$SECONDS
 stop_server
+exec 9>&-
+(( SECONDS - started < 5 ))
+echo 'PASS: replacement, inventory audit and shutdown with partial input'
+
+log="$run_dir/restart.log"
+start_server --idle-timeout 1
+reconnect=$( { sleep 3; printf 'list\nquit\n'; } | ./bin/client --host 127.0.0.1 --port "$port" --interactive)
+grep -q 'Reconnected after idle timeout' <<<"$reconnect"
+grep -q 'BLACKPINK Concert' <<<"$reconnect"
+stop_server
+
+log="$run_dir/schedules.log"
 start_server
-./bin/client --host 127.0.0.1 --port "$port" --stress --threads 1 --requests 1 --scenario query --concert 2
+for arrival in ramp batches; do
+    extra=()
+    if [[ $arrival == batches ]]; then extra=(--batches 4); fi
+    csv="$run_dir/$arrival.csv"
+    ./bin/client --host 127.0.0.1 --port "$port" --stress --threads 12 --requests 1 \
+        --scenario query --arrival "$arrival" --duration 0.4 "${extra[@]}" --csv "$csv"
+    awk -F, -v mode="$arrival" '
+        NR == 1 { if ($15 != "scenario" || $18 != "worker_pid") exit 1; next }
+        $9 != mode || $15 != "query" || $18 <= 0 || $7 < last || $7 + 0.001 < $17 { exit 1 }
+        { last = $7 }
+        END { if (NR != 13 || last < 395) exit 1 }
+    ' "$csv"
+done
+mix=$(./bin/client --host 127.0.0.1 --port "$port" --stress --threads 100 --concert 2 \
+    --zone-mix 60,20,15,5 --csv "$run_dir/zone_mix_100.csv")
+echo "$mix"
+grep -q 'success=35 sold_out=65 other=0' <<<"$mix"
 stop_server
+if [[ "$mode" == epoll ]]; then
+    log="$run_dir/single_worker.log"
+    start_server --workers 1
+    exec 8<>"/dev/tcp/127.0.0.1/$port"
+    exec 9<>"/dev/tcp/127.0.0.1/$port"
+    printf 'TR' >&8
+    printf 'T' >&9
+    for _ in $(seq 1 30); do
+        if snapshot=$(monitor) && grep -q 'busy=1 idle=0 connections=2 ' <<<"$snapshot"; then break; fi
+        sleep 0.1
+    done
+    grep -q 'busy=1 idle=0 connections=2 ' <<<"$snapshot"
+    # The two partial requests stay open for the entire race.
+    race=$(timeout 10 ./bin/client --port "$port" --stress --threads 100 --concert 2)
+    echo "$snapshot"
+    echo "$race"
+    grep -q 'connections=100 completed=100' <<<"$race"
+    grep -q 'success=50 sold_out=50 other=0' <<<"$race"
+    exec 8>&-
+    exec 9>&-
+    stop_server
+    echo 'PASS: one epoll worker served 100 clients alongside two incomplete headers'
+fi
 trap - EXIT
-printf 'test_concurrency: PASS (100 clients, unique seats, timeout, shutdown and clean restart)\n'
+echo 'test_concurrency: PASS (100 clients, unique seats, reconnect, arrival modes, zone mix)'

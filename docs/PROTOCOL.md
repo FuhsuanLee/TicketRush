@@ -33,6 +33,8 @@ CRC is reflected CRC-32/ISO-HDLC (polynomial `0xEDB88320`, initial/final XOR `0x
 | `0009` | HEARTBEAT | empty | empty |
 | `000A` | DISCONNECT | empty | empty, then close |
 | `000B` | QUERY_ZONES | concert:u32 | concert:u32, zone count:u16, repeated zone records |
+| `000C` | MONITOR | empty | six u64 counters, two u32 fields, then worker records |
+| `000D` | BOOK_ONCE | BOOK_TICKET body followed by retry key:u32 | same as BOOK_TICKET |
 | `00FF` | ERROR | implementation-defined | empty |
 
 Each `QUERY_ZONES` record is `zone:u16, capacity:u32, available:u32, price:u64, name length:u16, UTF-8 name`. Zone IDs are `1=VIP`, `2=Red`, `3=Yellow`, and `4=Stand`. Seat IDs are one-based and unique across a concert; each seat belongs to exactly one zone. A booking can contain multiple tickets, but all tickets in that booking must be in the same zone. The Server allocates the lowest available seat IDs within the requested zone while holding the process-shared mutex. Cancellation restores those seats and zone inventory once.
@@ -42,3 +44,11 @@ Each `QUERY_ZONES` record is `zone:u16, capacity:u32, available:u32, price:u64, 
 ## Status codes
 
 `0 SUCCESS`, `1 INVALID_REQUEST`, `2 INVALID_CONCERT`, `3 SOLD_OUT`, `4 INSUFFICIENT_TICKETS`, `5 BOOKING_NOT_FOUND`, `6 PERMISSION_DENIED`, `7 ALREADY_CANCELLED`, `8 CRC_MISMATCH`, `9 UNSUPPORTED_OPCODE`, `10 SERVER_BUSY`, `11 INTERNAL_ERROR`, `12 REQUEST_TIMEOUT`, `13 INVALID_PROTOCOL_VERSION`, `14 CAPACITY_EXCEEDED`.
+
+## Compatibility and monitoring
+
+Build both endpoints from the zone-aware revision. Pre-zone clients used a different BOOK_TICKET body under the same v1 header. MONITOR and BOOK_ONCE add new opcodes. SERVER_STATUS retains its 32-byte response.
+
+MONITOR returns uptime in milliseconds, replacement count, request count, bookings, cancellations and SOLD_OUT responses (six u64), followed by configured slots and inventory validity (two u32). Each slot contains PID:u32, connection count:u32 and cumulative business operations:u64. PID zero indicates a slot starting up. The sampling connection is excluded. A slot can hold multiple connections in epoll mode. The client reports busy slots separately from the total connection count. A busy slot holds an accepted connection, including time spent waiting for its next frame. Operation counts survive replacement and exclude monitoring, status, handshake, heartbeat and disconnect. The first rate uses uptime, later rates use differences between snapshots.
+
+BOOK_ONCE uses a nonzero u32 key scoped to a user and server lifetime. A matching active order returns its original ID, seats and price with current inventory. Changing concert, quantity or zone returns INVALID_REQUEST. A cancelled order returns ALREADY_CANCELLED. Only created orders reserve keys. Request IDs correlate individual responses and may change between attempts.

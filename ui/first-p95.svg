@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 330" role="img">
+<title>首次查詢 P95 (ms)</title>
+<rect width="540" height="330" rx="14" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#334155">
+<text x="22" y="31" font-size="18" font-weight="700">首次查詢 P95</text>
+<text x="22" y="54">ms</text>
+<path d="M57 272.0H518" stroke="#dce3ea"/>
+<text x="47" y="276.0" text-anchor="end">0</text>
+<path d="M57 234.0H518" stroke="#dce3ea"/>
+<text x="47" y="238.0" text-anchor="end">5</text>
+<path d="M57 196.0H518" stroke="#dce3ea"/>
+<text x="47" y="200.0" text-anchor="end">10</text>
+<path d="M57 158.0H518" stroke="#dce3ea"/>
+<text x="47" y="162.0" text-anchor="end">15</text>
+<path d="M57 120.0H518" stroke="#dce3ea"/>
+<text x="47" y="124.0" text-anchor="end">20</text>
+<path d="M57 82.0H518" stroke="#dce3ea"/>
+<text x="47" y="86.0" text-anchor="end">25</text>
+<text x="72" y="295" text-anchor="middle">1</text>
+<text x="157" y="295" text-anchor="middle">2</text>
+<text x="242" y="295" text-anchor="middle">4</text>
+<text x="327" y="295" text-anchor="middle">8</text>
+<text x="412" y="295" text-anchor="middle">16</text>
+<text x="497" y="295" text-anchor="middle">32</text>
+<text x="285" y="318" text-anchor="middle">Workers</text>
+<path d="M316 28h25" stroke="#21628a" stroke-width="3"/>
+<text x="347" y="32" fill="#21628a">blocking</text>
+<polyline points="72,119.89 157,186.18 242,224.96 327,227.44 412,227.39 497,231.49" fill="none" stroke="#21628a" stroke-width="3"/>
+<circle cx="72" cy="119.89" r="4" fill="#21628a"><title>blocking · 1 workers · 20.014003 ms</title></circle>
+<circle cx="157" cy="186.18" r="4" fill="#21628a"><title>blocking · 2 workers · 11.292661 ms</title></circle>
+<circle cx="242" cy="224.96" r="4" fill="#21628a"><title>blocking · 4 workers · 6.189637 ms</title></circle>
+<text x="242" y="212.96" font-weight="700" text-anchor="middle" fill="#21628a">6.19</text>
+<circle cx="327" cy="227.44" r="4" fill="#21628a"><title>blocking · 8 workers · 5.863175 ms</title></circle>
+<circle cx="412" cy="227.39" r="4" fill="#21628a"><title>blocking · 16 workers · 5.86913 ms</title></circle>
+<circle cx="497" cy="231.49" r="4" fill="#21628a"><title>blocking · 32 workers · 5.330615 ms</title></circle>
+<path d="M434 28h25" stroke="#c44232" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="465" y="32" fill="#c44232">epoll</text>
+<polyline points="72,264.55 157,263.79 242,265.70 327,262.54 412,262.26 497,260.36" fill="none" stroke="#c44232" stroke-width="3" stroke-dasharray="6 4"/>
+<circle cx="72" cy="264.55" r="4" fill="#c44232"><title>epoll · 1 workers · 0.980496 ms</title></circle>
+<circle cx="157" cy="263.79" r="4" fill="#c44232"><title>epoll · 2 workers · 1.080457 ms</title></circle>
+<circle cx="242" cy="265.70" r="4" fill="#c44232"><title>epoll · 4 workers · 0.828689 ms</title></circle>
+<text x="242" y="253.70" font-weight="700" text-anchor="middle" fill="#c44232">0.83</text>
+<circle cx="327" cy="262.54" r="4" fill="#c44232"><title>epoll · 8 workers · 1.245283 ms</title></circle>
+<circle cx="412" cy="262.26" r="4" fill="#c44232"><title>epoll · 16 workers · 1.281168 ms</title></circle>
+<circle cx="497" cy="260.36" r="4" fill="#c44232"><title>epoll · 32 workers · 1.53221 ms</title></circle>
+</g></svg>

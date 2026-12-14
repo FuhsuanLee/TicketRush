@@ -17,31 +17,73 @@ uint32_t trp_crc32(const void *data, size_t length) {
     for (size_t i=0;i<length;i++) { crc^=p[i]; for(unsigned b=0;b<8;b++) crc=(crc>>1)^(UINT32_C(0xedb88320)&(uint32_t)-(int32_t)(crc&1)); }
     return ~crc;
 }
-static int read_full(int fd, void *buf, size_t len) {
-    ssize_t n=tr_read_full(fd,buf,len); return n==(ssize_t)len?0:-1;
+int trp_frame_size(const uint8_t header[TRP_HEADER_SIZE]) {
+    uint32_t length = trp_get_u32(header + 12);
+    if (trp_get_u32(header) != TRP_MAGIC || header[4] != TRP_VERSION ||
+        length > TRP_MAX_PAYLOAD || trp_get_u16(header + 18) != 0 ||
+        (header[5] & ~(TRP_FLAG_RESPONSE | TRP_FLAG_ERROR))) {
+        errno = EPROTO;
+        return -1;
+    }
+    return (int)(TRP_HEADER_SIZE + length);
 }
-int trp_send_packet(int fd, const trp_packet *p) {
-    if (p->payload_length>TRP_MAX_PAYLOAD) { errno=EMSGSIZE; return -1; }
-    uint8_t h[TRP_HEADER_SIZE]={0}; trp_put_u32(h,TRP_MAGIC); h[4]=TRP_VERSION; h[5]=p->flags;
-    trp_put_u16(h+6,p->opcode); trp_put_u32(h+8,p->request_id); trp_put_u32(h+12,p->payload_length);
-    trp_put_u16(h+16,p->status); trp_put_u16(h+18,0); trp_put_u32(h+20,0);
-    uint8_t crc_input[TRP_HEADER_SIZE+TRP_MAX_PAYLOAD]; memcpy(crc_input,h,sizeof(h));
-    if(p->payload_length) memcpy(crc_input+sizeof(h),p->payload,p->payload_length);
-    trp_put_u32(h+20,trp_crc32(crc_input,sizeof(h)+p->payload_length));
-    if (tr_write_full(fd,h,sizeof(h))!=(ssize_t)sizeof(h)) return -1;
-    if (p->payload_length && tr_write_full(fd,p->payload,p->payload_length)!=(ssize_t)p->payload_length) return -1;
+
+int trp_encode_frame(uint8_t *frame, size_t capacity, const trp_packet *packet) {
+    if (packet->payload_length > TRP_MAX_PAYLOAD ||
+        capacity < TRP_HEADER_SIZE + packet->payload_length) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    size_t length = TRP_HEADER_SIZE + packet->payload_length;
+    trp_put_u32(frame, TRP_MAGIC);
+    frame[4] = TRP_VERSION;
+    frame[5] = packet->flags;
+    trp_put_u16(frame + 6, packet->opcode);
+    trp_put_u32(frame + 8, packet->request_id);
+    trp_put_u32(frame + 12, packet->payload_length);
+    trp_put_u16(frame + 16, packet->status);
+    memset(frame + 18, 0, 6);
+    memcpy(frame + TRP_HEADER_SIZE, packet->payload, packet->payload_length);
+    trp_put_u32(frame + 20, trp_crc32(frame, length));
+    return (int)length;
+}
+
+int trp_decode_frame(uint8_t *frame, size_t length, trp_packet *packet) {
+    if (length < TRP_HEADER_SIZE || length > TRP_MAX_FRAME ||
+        trp_frame_size(frame) != (int)length) {
+        errno = EPROTO;
+        return -1;
+    }
+    uint32_t expected = trp_get_u32(frame + 20);
+    trp_put_u32(frame + 20, 0);
+    uint32_t actual = trp_crc32(frame, length);
+    trp_put_u32(frame + 20, expected);
+    if (actual != expected) {
+        errno = EBADMSG;
+        return -2;
+    }
+    packet->flags = frame[5];
+    packet->opcode = trp_get_u16(frame + 6);
+    packet->request_id = trp_get_u32(frame + 8);
+    packet->payload_length = trp_get_u32(frame + 12);
+    packet->status = trp_get_u16(frame + 16);
+    memcpy(packet->payload, frame + TRP_HEADER_SIZE, packet->payload_length);
     return 0;
 }
-int trp_recv_packet(int fd, trp_packet *p) {
-    uint8_t h[TRP_HEADER_SIZE]; if(read_full(fd,h,sizeof(h))<0) return -1;
-    uint32_t magic=trp_get_u32(h), len=trp_get_u32(h+12), expected=trp_get_u32(h+20);
-    if(magic!=TRP_MAGIC || h[4]!=TRP_VERSION || len>TRP_MAX_PAYLOAD ||
-       (h[5]&~(TRP_FLAG_RESPONSE|TRP_FLAG_ERROR))!=0 || trp_get_u16(h+18)!=0) { errno=EPROTO; return -1; }
-    if(len && read_full(fd,p->payload,len)<0) return -1;
-    uint8_t copy[TRP_HEADER_SIZE]; memcpy(copy,h,sizeof(copy)); memset(copy+20,0,4);
-    uint8_t crc_input[TRP_HEADER_SIZE+TRP_MAX_PAYLOAD]; memcpy(crc_input,copy,sizeof(copy));
-    if(len) memcpy(crc_input+sizeof(copy),p->payload,len);
-    if(trp_crc32(crc_input,sizeof(copy)+len)!=expected) { errno=EBADMSG; return -2; }
-    p->flags=h[5]; p->opcode=trp_get_u16(h+6); p->request_id=trp_get_u32(h+8); p->payload_length=len; p->status=trp_get_u16(h+16);
-    return 0;
+
+int trp_send_packet(int fd, const trp_packet *packet) {
+    uint8_t frame[TRP_MAX_FRAME];
+    int length = trp_encode_frame(frame, sizeof(frame), packet);
+    if (length < 0) return -1;
+    return tr_write_full(fd, frame, length) == length ? 0 : -1;
+}
+
+int trp_recv_packet(int fd, trp_packet *packet) {
+    uint8_t frame[TRP_MAX_FRAME];
+    if (tr_read_full(fd, frame, TRP_HEADER_SIZE) != TRP_HEADER_SIZE) return -1;
+    int length = trp_frame_size(frame);
+    if (length < 0) return -1;
+    int body = length - TRP_HEADER_SIZE;
+    if (body && tr_read_full(fd, frame + TRP_HEADER_SIZE, body) != body) return -1;
+    return trp_decode_frame(frame, length, packet);
 }

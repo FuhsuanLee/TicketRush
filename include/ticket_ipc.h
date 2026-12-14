@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct {
     uint64_t id;
-    uint32_t user_id, concert_id;
+    uint32_t user_id, concert_id, retry_key;
     uint16_t zone_id;
     uint16_t quantity;
     uint32_t seats[TR_MAX_BOOKING_QTY];
@@ -40,7 +40,16 @@ typedef struct {
 } tr_booking;
 
 typedef struct {
+    uint32_t pid;
+    uint32_t connected;
+    uint64_t operations;
+} tr_worker_info;
+
+typedef struct {
     pthread_mutex_t mutex;
+    uint64_t started_ns, restarts, sold_out;
+    uint32_t worker_count;
+    tr_worker_info workers[TR_MAX_WORKERS];
     uint64_t next_booking_id;
     uint32_t concert_count;
     tr_concert concerts[TR_MAX_CONCERTS];
@@ -50,6 +59,7 @@ typedef struct {
 
 typedef struct {
     int fd;
+    unsigned slot;
     tr_shared_state *state;
 } tr_service;
 

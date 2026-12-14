@@ -1,0 +1,299 @@
+Linux 6.12.113+deb13-amd64 x86_64
+cc (Debian 14.2.0-19) 14.2.0
+Copyright (C) 2024 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+mkdir -p build
+mkdir -p lib
+mkdir -p bin
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c client/main.c -o build/client_main.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c server/main.c -o build/server_main.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c server/booking.c -o build/booking.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c server/connection.c -o build/connection.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c server/epoll.c -o build/epoll.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c common/protocol.c -o build/protocol.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c common/socket_utils.c -o build/socket_utils.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c common/logger.c -o build/logger.o
+ar rcs lib/libticketcommon.a build/protocol.o build/socket_utils.o build/logger.o
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/server_main.o build/booking.o build/connection.o build/epoll.o lib/libticketcommon.a -pthread -lrt -o bin/server
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/client_main.o lib/libticketcommon.a -pthread -lrt -o bin/client
+protocol.o
+socket_utils.o
+logger.o
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c tests/test_protocol.c -o build/test_protocol.o
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/test_protocol.o lib/libticketcommon.a -pthread -lrt -o bin/test_protocol
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c tests/test_connection.c -o build/test_connection.o
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/test_connection.o build/connection.o lib/libticketcommon.a -pthread -lrt -o bin/test_connection
+./bin/test_protocol
+test_protocol: PASS (CRC32, integer encoding, fragmented frame, CRC rejection)
+./bin/test_connection
+test_connection: PASS (partial frames, pipelining, backpressure, CRC, length)
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c tests/test_booking.c -o build/test_booking.o
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/test_booking.o build/booking.o lib/libticketcommon.a -pthread -lrt -o bin/test_booking
+cc -D_POSIX_C_SOURCE=200809L -Iinclude -std=c11 -O2 -g -Wall -Wextra -Wpedantic -MMD -MP -c tests/test_timeout.c -o build/test_timeout.o
+cc -std=c11 -O2 -g -Wall -Wextra -Wpedantic build/test_timeout.o lib/libticketcommon.a -pthread -lrt -o bin/test_timeout
+./bin/test_booking
+PASS: robust owner death, recovery and rejection of inconsistent state
+test_booking: PASS (zone inventory/pricing, atomic allocation, ownership, cancellation, retry keys, monitor)
+bash tests/test_concurrency.sh blocking
+Integration test: blocking
+Results in results/runs/test.blocking.qWoZA1qy
+stress scenario=booking threads=100 requests/thread=1 connections=100 completed=100 arrival=flash
+zone_users VIP=25 Red=25 Yellow=25 Stand=25
+success=50 sold_out=50 other=0 elapsed=0.011s throughput=9505.69 req/s avg=1.61ms p50=1.36ms p95=3.80ms p99=4.12ms
+test_timeout: PASS (interactive connection survives six seconds idle)
+uptime=12.242s workers=8/8 busy=0 idle=8 connections=0 restarts=1 inventory=PASS
+requests=411 bookings=50 cancellations=0 sold_out=50 operations=204 throughput=16.66 ops/s
+slot=0 pid=850307 idle     connections=0 operations=3
+slot=1 pid=850158 idle     connections=0 operations=7
+slot=2 pid=850159 idle     connections=0 operations=18
+slot=3 pid=850161 idle     connections=0 operations=17
+slot=4 pid=850162 idle     connections=0 operations=12
+slot=5 pid=850163 idle     connections=0 operations=12
+slot=6 pid=850164 idle     connections=0 operations=121
+slot=7 pid=850165 idle     connections=0 operations=14
+PASS: replacement, inventory audit and shutdown with partial input
+stress scenario=query threads=12 requests/thread=1 connections=12 completed=12 arrival=ramp duration=0.400s
+success=12 sold_out=0 other=0 elapsed=0.401s throughput=29.96 req/s avg=0.08ms p50=0.07ms p95=0.10ms p99=0.10ms
+stress scenario=query threads=12 requests/thread=1 connections=12 completed=12 arrival=batches duration=0.400s
+success=12 sold_out=0 other=0 elapsed=0.401s throughput=29.95 req/s avg=0.09ms p50=0.07ms p95=0.15ms p99=0.15ms
+stress scenario=booking threads=100 requests/thread=1 connections=100 completed=100 arrival=flash
+zone_users VIP=60 Red=20 Yellow=15 Stand=5
+success=35 sold_out=65 other=0 elapsed=0.008s throughput=11822.18 req/s avg=1.61ms p50=1.49ms p95=3.50ms p99=3.88ms
+test_concurrency: PASS (100 clients, unique seats, reconnect, arrival modes, zone mix)
+bash tests/test_concurrency.sh epoll
+Integration test: epoll
+Results in results/runs/test.epoll.tSgKeXuc
+stress scenario=booking threads=100 requests/thread=1 connections=100 completed=100 arrival=flash
+zone_users VIP=25 Red=25 Yellow=25 Stand=25
+success=50 sold_out=50 other=0 elapsed=0.008s throughput=13040.89 req/s avg=0.92ms p50=0.80ms p95=2.15ms p99=2.29ms
+test_timeout: PASS (interactive connection survives six seconds idle)
+uptime=12.237s workers=8/8 busy=0 idle=8 connections=0 restarts=1 inventory=PASS
+requests=411 bookings=50 cancellations=0 sold_out=50 operations=204 throughput=16.67 ops/s
+slot=0 pid=850646 idle     connections=0 operations=9
+slot=1 pid=850500 idle     connections=0 operations=13
+slot=2 pid=850501 idle     connections=0 operations=5
+slot=3 pid=850502 idle     connections=0 operations=10
+slot=4 pid=850503 idle     connections=0 operations=110
+slot=5 pid=850504 idle     connections=0 operations=20
+slot=6 pid=850505 idle     connections=0 operations=5
+slot=7 pid=850506 idle     connections=0 operations=32
+PASS: replacement, inventory audit and shutdown with partial input
+stress scenario=query threads=12 requests/thread=1 connections=12 completed=12 arrival=ramp duration=0.400s
+success=12 sold_out=0 other=0 elapsed=0.401s throughput=29.95 req/s avg=0.07ms p50=0.07ms p95=0.09ms p99=0.09ms
+stress scenario=query threads=12 requests/thread=1 connections=12 completed=12 arrival=batches duration=0.400s
+success=12 sold_out=0 other=0 elapsed=0.401s throughput=29.95 req/s avg=0.09ms p50=0.09ms p95=0.10ms p99=0.10ms
+stress scenario=booking threads=100 requests/thread=1 connections=100 completed=100 arrival=flash
+zone_users VIP=60 Red=20 Yellow=15 Stand=5
+success=35 sold_out=65 other=0 elapsed=0.008s throughput=13191.79 req/s avg=0.57ms p50=0.46ms p95=1.26ms p99=1.72ms
+uptime=0.002s workers=1/1 busy=1 idle=0 connections=2 restarts=0 inventory=PASS
+requests=0 bookings=0 cancellations=0 sold_out=0 operations=0 throughput=0.00 ops/s
+slot=0 pid=850836 busy     connections=2 operations=0
+stress scenario=booking threads=100 requests/thread=1 connections=100 completed=100 arrival=flash
+zone_users VIP=25 Red=25 Yellow=25 Stand=25
+success=50 sold_out=50 other=0 elapsed=0.027s throughput=3739.77 req/s avg=0.93ms p50=0.99ms p95=1.37ms p99=1.40ms
+PASS: one epoll worker served 100 clients alongside two incomplete headers
+test_concurrency: PASS (100 clients, unique seats, reconnect, arrival modes, zone mix)
+bash scripts/run_benchmark.sh
+Results in results/runs/benchmark.fNhDPVVz
+stress scenario=booking threads=500 requests/thread=1 connections=500 completed=500 arrival=flash
+zone_users VIP=125 Red=125 Yellow=125 Stand=125
+success=100 sold_out=400 other=0 elapsed=0.081s throughput=6194.91 req/s avg=13.69ms p50=14.53ms p95=22.49ms p99=25.63ms
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88566.44 req/s avg=0.29ms p50=0.05ms p95=2.67ms p99=4.60ms
+bash scripts/run_scaling.sh both
+Results in results/runs/scaling.MQHgRtvd
+io=blocking workers=1 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.025s throughput=40249.41 req/s avg=1.05ms p50=0.02ms p95=10.37ms p99=18.59ms
+io=blocking workers=1 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.027s throughput=37433.71 req/s avg=1.06ms p50=0.02ms p95=10.16ms p99=18.33ms
+io=blocking workers=1 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.025s throughput=39449.49 req/s avg=1.09ms p50=0.02ms p95=10.79ms p99=18.74ms
+io=blocking workers=1 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.027s throughput=37723.07 req/s avg=1.18ms p50=0.02ms p95=11.95ms p99=20.01ms
+io=blocking workers=1 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.025s throughput=40021.95 req/s avg=1.10ms p50=0.02ms p95=10.72ms p99=19.38ms
+io=epoll workers=1 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=74296.47 req/s avg=0.60ms p50=0.65ms p95=1.04ms p99=1.59ms
+io=epoll workers=1 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=77611.54 req/s avg=0.23ms p50=0.20ms p95=0.38ms p99=0.61ms
+io=epoll workers=1 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=76757.73 req/s avg=0.51ms p50=0.55ms p95=0.74ms p99=1.02ms
+io=epoll workers=1 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=74830.44 req/s avg=0.29ms p50=0.26ms p95=0.59ms p99=0.86ms
+io=epoll workers=1 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=76881.27 req/s avg=0.44ms p50=0.48ms p95=0.71ms p99=0.93ms
+io=blocking workers=2 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.015s throughput=65324.80 req/s avg=0.56ms p50=0.02ms p95=5.65ms p99=9.76ms
+io=blocking workers=2 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.016s throughput=64194.17 req/s avg=0.60ms p50=0.02ms p95=5.73ms p99=10.52ms
+io=blocking workers=2 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.016s throughput=61524.78 req/s avg=0.61ms p50=0.02ms p95=5.87ms p99=10.56ms
+io=blocking workers=2 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.017s throughput=57984.30 req/s avg=0.67ms p50=0.02ms p95=6.12ms p99=11.26ms
+io=blocking workers=2 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.018s throughput=56748.49 req/s avg=0.70ms p50=0.02ms p95=7.17ms p99=11.10ms
+io=epoll workers=2 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88055.90 req/s avg=0.26ms p50=0.20ms p95=0.71ms p99=0.93ms
+io=epoll workers=2 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=82606.29 req/s avg=0.13ms p50=0.10ms p95=0.31ms p99=0.64ms
+io=epoll workers=2 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=78263.12 req/s avg=0.15ms p50=0.12ms p95=0.45ms p99=0.56ms
+io=epoll workers=2 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=82301.07 req/s avg=0.25ms p50=0.18ms p95=0.70ms p99=1.75ms
+io=epoll workers=2 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88300.70 req/s avg=0.40ms p50=0.28ms p95=0.98ms p99=2.37ms
+io=blocking workers=4 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.010s throughput=101178.61 req/s avg=0.32ms p50=0.01ms p95=3.17ms p99=5.26ms
+io=blocking workers=4 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88072.18 req/s avg=0.38ms p50=0.01ms p95=3.58ms p99=6.03ms
+io=blocking workers=4 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=91249.14 req/s avg=0.33ms p50=0.01ms p95=3.41ms p99=5.56ms
+io=blocking workers=4 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=93012.47 req/s avg=0.36ms p50=0.01ms p95=3.29ms p99=5.47ms
+io=blocking workers=4 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=85418.72 req/s avg=0.41ms p50=0.02ms p95=3.53ms p99=6.82ms
+io=epoll workers=4 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=76821.71 req/s avg=0.19ms p50=0.15ms p95=0.59ms p99=1.21ms
+io=epoll workers=4 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=86504.52 req/s avg=0.13ms p50=0.09ms p95=0.38ms p99=0.56ms
+io=epoll workers=4 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=82434.71 req/s avg=0.11ms p50=0.07ms p95=0.36ms p99=0.76ms
+io=epoll workers=4 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.014s throughput=73902.71 req/s avg=0.19ms p50=0.12ms p95=0.58ms p99=1.32ms
+io=epoll workers=4 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=77268.87 req/s avg=0.13ms p50=0.07ms p95=0.55ms p99=0.82ms
+io=blocking workers=8 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=87021.55 req/s avg=0.34ms p50=0.02ms p95=3.13ms p99=5.77ms
+io=blocking workers=8 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=90813.87 req/s avg=0.34ms p50=0.03ms p95=2.95ms p99=5.53ms
+io=blocking workers=8 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=95198.18 req/s avg=0.31ms p50=0.02ms p95=2.70ms p99=5.51ms
+io=blocking workers=8 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=93952.08 req/s avg=0.35ms p50=0.03ms p95=3.08ms p99=5.37ms
+io=blocking workers=8 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=91431.13 req/s avg=0.31ms p50=0.03ms p95=2.73ms p99=5.42ms
+io=epoll workers=8 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=84261.13 req/s avg=0.41ms p50=0.26ms p95=1.36ms p99=1.70ms
+io=epoll workers=8 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88947.06 req/s avg=0.42ms p50=0.20ms p95=1.41ms p99=2.04ms
+io=epoll workers=8 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=77870.90 req/s avg=0.43ms p50=0.17ms p95=2.12ms p99=3.07ms
+io=epoll workers=8 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=80656.42 req/s avg=0.12ms p50=0.08ms p95=0.34ms p99=0.60ms
+io=epoll workers=8 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=87189.27 req/s avg=0.11ms p50=0.08ms p95=0.32ms p99=0.52ms
+io=blocking workers=16 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=89188.41 req/s avg=0.35ms p50=0.08ms p95=2.69ms p99=5.65ms
+io=blocking workers=16 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=92507.57 req/s avg=0.29ms p50=0.06ms p95=1.89ms p99=5.04ms
+io=blocking workers=16 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=91792.72 req/s avg=0.39ms p50=0.07ms p95=3.16ms p99=5.57ms
+io=blocking workers=16 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=86925.89 req/s avg=0.29ms p50=0.03ms p95=1.87ms p99=5.02ms
+io=blocking workers=16 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=91396.48 req/s avg=0.27ms p50=0.05ms p95=1.96ms p99=4.43ms
+io=epoll workers=16 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=80772.96 req/s avg=0.43ms p50=0.40ms p95=0.95ms p99=1.30ms
+io=epoll workers=16 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.014s throughput=73502.82 req/s avg=0.14ms p50=0.08ms p95=0.41ms p99=0.92ms
+io=epoll workers=16 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=79558.05 req/s avg=0.43ms p50=0.31ms p95=1.28ms p99=1.69ms
+io=epoll workers=16 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.014s throughput=72056.28 req/s avg=0.14ms p50=0.07ms p95=0.47ms p99=1.01ms
+io=epoll workers=16 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=77483.62 req/s avg=0.46ms p50=0.29ms p95=1.56ms p99=2.00ms
+io=blocking workers=32 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.013s throughput=79689.24 req/s avg=0.47ms p50=0.18ms p95=3.06ms p99=5.92ms
+io=blocking workers=32 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=86935.44 req/s avg=0.27ms p50=0.10ms p95=0.74ms p99=4.15ms
+io=blocking workers=32 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=89895.62 req/s avg=0.40ms p50=0.17ms p95=2.64ms p99=4.88ms
+io=blocking workers=32 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=86669.44 req/s avg=0.36ms p50=0.16ms p95=1.90ms p99=4.29ms
+io=blocking workers=32 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=87009.77 req/s avg=0.44ms p50=0.19ms p95=2.60ms p99=5.30ms
+io=epoll workers=32 repeat=1
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.015s throughput=66500.87 req/s avg=0.46ms p50=0.28ms p95=1.62ms p99=3.06ms
+io=epoll workers=32 repeat=2
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.014s throughput=71829.28 req/s avg=0.42ms p50=0.30ms p95=1.19ms p99=1.85ms
+io=epoll workers=32 repeat=3
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.011s throughput=88315.05 req/s avg=0.39ms p50=0.22ms p95=1.25ms p99=2.67ms
+io=epoll workers=32 repeat=4
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.012s throughput=83524.30 req/s avg=0.36ms p50=0.25ms p95=1.00ms p99=2.13ms
+io=epoll workers=32 repeat=5
+stress scenario=query threads=100 requests/thread=10 connections=100 completed=1000 arrival=flash
+success=1000 sold_out=0 other=0 elapsed=0.014s throughput=72707.18 req/s avg=0.44ms p50=0.30ms p95=1.46ms p99=2.09ms
+workers,runs,mean_req_s,sd_req_s,mean_p95_ms,sd_p95_ms,io,mean_first_p95_ms,mean_later_p95_ms
+1,5,38975.53,1312.28,10.80,0.69,blocking,20.014003,0.023137
+1,5,76075.49,1430.84,0.69,0.24,epoll,0.980496,0.609183
+2,5,61155.31,3749.37,6.11,0.62,blocking,11.292661,0.028596
+2,5,83905.42,4261.52,0.63,0.26,epoll,1.080457,0.554786
+4,5,91786.22,6007.25,3.40,0.17,blocking,6.189637,0.038216
+4,5,79386.50,5027.23,0.49,0.11,epoll,0.828689,0.389182
+8,5,91683.36,3164.38,2.92,0.20,blocking,5.863175,0.117610
+8,5,83784.96,4561.45,1.11,0.77,epoll,1.245283,1.057337
+16,5,90362.21,2286.09,2.31,0.58,blocking,5.869130,0.217987
+16,5,76674.75,3780.03,0.93,0.50,epoll,1.281168,0.873951
+32,5,86039.90,3786.04,2.19,0.91,blocking,5.330615,0.379672
+32,5,76575.34,9015.15,1.30,0.24,epoll,1.532210,1.200628

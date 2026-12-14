@@ -1,16 +1,92 @@
 # Testing and measured evidence
 
-Run on Debian/Ubuntu with GCC, GNU Make, and Bash:
+Run on Debian/Ubuntu with GCC, GNU Make, Bash, and procps:
 
 ```sh
 make clean && make
 make test
 make benchmark
+make compare
 ```
 
-The measured results below are historical. The user verified zone-aware booking on the Debian VM. The later interactive-idle, menu recovery, and dashboard zone-summary changes still need a fresh `make clean && make test` run before being treated as regression evidence. The unit coverage includes zone-specific capacity, price, seat allocation, and cancellation; the idle test confirms a heartbeat still works after six seconds without input.
+## Linux VM and comparison
 
-`make test` checks CRC32 and integer encoding, a deliberately byte-fragmented TCP frame, booking all-or-nothing behavior, ownership checks, cancellation idempotency, a six-second interactive idle heartbeat, and a 100-thread race for 50 tickets. The concurrency test writes per-request measurements to `results/concurrency_100.csv`. `make benchmark` runs a 500-client booking race and 100×10 query workload and writes separate CSV files.
+From the local checkout run `bash scripts/verify_vm.sh SSH_ALIAS` with a configured SSH host alias. The script uses the existing SSH configuration, builds in a new directory under the remote home directory and collects the log and run data locally. It leaves the remote copy available for inspection. For direct execution on Linux use the commands above.
+
+`make test-io` uses local socket pairs and a test handler for partial headers, split bodies, pipelined requests, a blocked receiver, CRC rejection and the maximum frame limit. The Linux suite also starts one epoll worker, keeps two incomplete headers open and requires a concurrent 100-client booking race to finish within ten seconds, with exactly 50 successful orders and 50 sold-out responses.
+
+`make compare` runs the scaling procedure for both modes at each worker count. `make scaling IO=epoll` selects only epoll. Compare the same worker count and the same environment. The per-trial first P95 covers 100 request-zero samples. Later P95 covers the other 900 calls. `mean_first_p95_ms` and `mean_later_p95_ms` average those per-trial values over five runs each. These are client round-trip measurements and include queueing after send. They exclude the initial TCP handshake. A separate `io` column identifies each mode.
+
+## Latest revision
+
+### Linux verification on 2026-12-14
+
+Linux 6.12.113+deb13-amd64, x86_64, Debian GCC 14.2.0, loopback TCP. The VM built the C programs and static archive. Protocol, nonblocking transport, owner-death recovery and booking tests passed. Both I/O modes passed the integration suite, including worker replacement, partial-input shutdown, reconnect with a shortened timeout, ramp and batch arrivals. All 20 server logs recorded child reaping, successful inventory and seat audits, and shared-memory removal.
+
+| Workload | Observed result |
+|---|---|
+| 100 concurrent buyers, 50 tickets, both modes | 50 successful and 50 sold out per run, 50 distinct seats |
+| Zone demand 60/20/15/5, both modes | 35 successful and 65 sold out per run, 35 distinct seats |
+| One epoll worker with two incomplete headers open | 100 other requests completed, 50 successful and 50 sold out |
+| 500 buyers, 100 tickets, 12 blocking workers | 100 successful and 400 sold out, 100 distinct seats, 6,194.91 req/s |
+| 100 clients × 10 queries, 12 blocking workers | 1,000 successful, 88,566.44 req/s, P95 2.67 ms |
+
+#### Query comparison
+
+Each row summarizes five runs of 100 connections × 10 requests. All 60,000 queries succeeded. Reported P95 columns are means of per-run percentiles. First and later columns separate the first request on each connection from the following nine requests.
+
+| Workers | I/O | Mean req/s ± SD | P95 (ms) | First P95 (ms) | Later P95 (ms) |
+|---:|---|---:|---:|---:|---:|
+| 1 | blocking | 38975.53 ± 1312.28 | 10.80 | 20.014003 | 0.023137 |
+| 1 | epoll | 76075.49 ± 1430.84 | 0.69 | 0.980496 | 0.609183 |
+| 2 | blocking | 61155.31 ± 3749.37 | 6.11 | 11.292661 | 0.028596 |
+| 2 | epoll | 83905.42 ± 4261.52 | 0.63 | 1.080457 | 0.554786 |
+| 4 | blocking | 91786.22 ± 6007.25 | 3.40 | 6.189637 | 0.038216 |
+| 4 | epoll | 79386.50 ± 5027.23 | 0.49 | 0.828689 | 0.389182 |
+| 8 | blocking | 91683.36 ± 3164.38 | 2.92 | 5.863175 | 0.117610 |
+| 8 | epoll | 83784.96 ± 4561.45 | 1.11 | 1.245283 | 1.057337 |
+| 16 | blocking | 90362.21 ± 2286.09 | 2.31 | 5.869130 | 0.217987 |
+| 16 | epoll | 76674.75 ± 3780.03 | 0.93 | 1.281168 | 0.873951 |
+| 32 | blocking | 86039.90 ± 3786.04 | 2.19 | 5.330615 | 0.379672 |
+| 32 | epoll | 76575.34 ± 9015.15 | 1.30 | 1.532210 | 1.200628 |
+
+For the interactive demo, use four epoll workers. This configuration had the lowest mean overall and first-request P95. Four blocking workers had the highest observed mean query throughput, close to eight blocking workers. At four workers, subsequent requests were faster in blocking mode. These short runs compare query workloads on this VM. The 500-buyer benchmark used blocking mode only.
+
+### Reproducing the tests
+
+Each automated target prints its unique output directory under `results/runs/`. Check the command exit status and server logs before citing results. A manual `--csv` path is opened for writing, so choose a fresh filename for each manual trial.
+
+- `make test` exercises CRC rejection and fragmented frames, zone inventory and pricing, retry keys, monitor encoding, 100 concurrent connections and unique seat IDs. It checks continuity after one child exits, shutdown during a partial request, same-port restart, short-timeout reconnect, ramp and batch scheduling and uneven demand. The default timeout test keeps a connection idle for six seconds. The reconnect test temporarily shortens the server timeout to one second. For a full default-timeout demonstration, open an interactive client, wait 125 seconds, then enter `list`.
+- `make benchmark` runs a 500-client booking race and a 100-client query workload with 10 requests per connection.
+- `make scaling` starts a fresh server for each of 1, 2, 4, 8, 16 and 32 workers. Each setting runs five 100-client query trials with ten calls per connection. Report the mean and sample standard deviation of throughput and per-trial P95 from `summary.csv`. Inspect `trials.csv` for individual runs. Keep CPU allocation, network placement and competing workloads fixed.
+
+## CSV and dashboard
+
+`latency_us` measures one request/reply. `connect_ms` is the connection setup duration repeated across its requests. `send_ms` and `elapsed_ms` measure request start and completion relative to the release gate. `run_elapsed_ms` covers thread creation through join, including setup and the final HELLO used to obtain `worker_pid` for CSV runs. PID zero indicates an unavailable mapping. `scenario` records booking or query. The client reports initial successful connections separately from completed samples, which can include failures. Use error-free trials for throughput comparisons.
+
+Import a raw CSV into `ui/index.html`. Check automatic scenario and elapsed time, play and pause a timed run, and compare zone counts with the terminal. The completion chart groups events by finish time. The header and latency KPIs summarize the entire run. Legacy CSVs use row order and need manual confirmation of the scenario and duration.
+
+For a deliberately uneven demand scenario, run 100 booking users with 60% VIP, 20% Red, 15% Yellow, and 5% Stand demand:
+
+```sh
+./bin/client --host 127.0.0.1 --port 8080 --stress --threads 100 --requests 1 \
+  --concert 2 --quantity 1 --scenario booking --zone-mix 60,20,15,5 \
+  --csv results/zone_mix_example.csv
+```
+
+The client reports the actual user count assigned to each zone (`60/20/15/5` for 100 threads). With a fresh 50-ticket Taylor Swift inventory, expected outcomes by zone are 6/6 VIP sold, 9/9 Red sold, 15/15 Yellow sold, and 5/20 Stand sold. The dashboard CSV summary then shows 54 VIP, 11 Red, 0 Yellow, and 0 Stand sold-out requests, with 15 Stand tickets remaining.
+
+To compare a simultaneous opening rush with a gradual arrival profile, restart the server to reset inventory and run:
+
+```sh
+./bin/client --host 127.0.0.1 --port 8080 --stress --threads 100 --requests 1 \
+  --concert 2 --quantity 1 --scenario booking --arrival ramp --duration 10 \
+  --csv results/ramp_100.csv
+```
+
+Use `--arrival batches --duration 10 --batches 10` for ten evenly spaced groups. New CSVs contain `elapsed_ms` and `arrival_mode`, and are written in request-completion order. The dashboard uses those timestamps for its completion chart and replay. Old CSVs remain importable but do not have a real time axis.
+
+## Historical baseline from 2026-12-11
 
 Historical baseline measured on Debian 13, Linux 6.12.113 x86_64, GCC 14.2, 4 vCPU and 7.8 GiB RAM (2026-12-11). At that revision, `make clean && make` completed without compiler warnings and the then-current test suite passed. Those measurements predate the current protocol and UX changes and must not be attributed to this revision.
 

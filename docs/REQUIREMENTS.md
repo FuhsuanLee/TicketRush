@@ -1,14 +1,15 @@
-# Requirement traceability
+# Final project requirement traceability
 
-Existing PASS evidence is from Debian 13 VM runs on 2026-12-11. The zone-aware protocol and inventory changes are newer and still require a fresh Linux rebuild and regression run.
+The [2026-12-14 Linux results](TESTING.md#linux-verification-on-2026-12-14) cover both blocking and epoll workers, the 500-buyer benchmark and all 60 query trials. Attach dated runtime screenshots for submission.
 
-| Requirement | Implementation | Verification | Status |
-|---|---|---|---|
-| pthread client, ≥100 simultaneous connections | `client/main.c` | exact 100-connection race; 500-connection benchmark | PASS |
-| prefork multi-process server | `server/main.c` | four workers observed with `ps` | PASS |
-| shared cross-process inventory and locking | `server/main.c`, `server/booking.c` | 50/50 and 100/400 race totals; shutdown invariant audit | PASS |
-| custom TCP protocol and static library | `common/`, `include/`, Makefile | prior Linux build passed; updated zone payload requires rebuild | PENDING |
-| CRC32 and malformed input rejection | `common/protocol.c` | known vector, corrupt packet rejected | PASS |
-| zone-aware booking, cancellation, query and unique seats | `server/booking.c` | zone-price/capacity unit coverage added; Linux regression pending | PENDING |
-| timeout, graceful shutdown, child cleanup | `server/main.c`, `common/socket_utils.c` | six-second idle heartbeat, workers exited, shared memory removed, same-port restart; rerun against latest 120-second timeout | PENDING |
-| docs, team responsibilities, GitHub, screenshot evidence | README and `docs/` | documents present; real member names still needed; repository not published; screenshots not captured | PARTIAL |
+| Specification | Implementation | Verification |
+|---|---|---|
+| II.1 Threaded client and 100 simultaneous requests | pthread per user, flash start gate | `make test` checks 100 connections, 50 successful bookings, 50 sold out, and unique seats |
+| II.1 Bonus | mean, P50/P95/P99, throughput, dashboard | `make benchmark` and `make scaling` |
+| II.2 Multiprocess server and IPC | prefork, shared memory, robust process-shared mutex | inspect child PIDs, shared memory and monitor, then run replacement test |
+| II.3 Custom application protocol | TRP over TCP, binary header and typed bodies | [Wire format](PROTOCOL.md) and `test_protocol` |
+| II.4 Library | both binaries link libticketcommon.a | inspect archive and linked symbols |
+| III Business logic | ticket zones, inventory, booking, cancellation, retry keys | `test_booking` and concurrent inventory audit |
+| IV Security | CRC32 across header and body | [Rationale](SECURITY.md), capture CRC rejection |
+| IV Reliability | heartbeat, timeout, graceful shutdown, worker replacement | [Rationale](RELIABILITY.md), capture reconnect and IPC cleanup |
+| V Submission | [GitHub](https://github.com/FuhsuanLee/TicketRush), Makefile | team roles and dated screenshots pending, verify final commit before submission |

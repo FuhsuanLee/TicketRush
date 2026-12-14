@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 330" role="img">
+<title>查詢吞吐量 (req/s)</title>
+<rect width="540" height="330" rx="14" fill="white"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#334155">
+<text x="22" y="31" font-size="18" font-weight="700">查詢吞吐量</text>
+<text x="22" y="54">req/s</text>
+<path d="M57 272.0H518" stroke="#dce3ea"/>
+<text x="47" y="276.0" text-anchor="end">0</text>
+<path d="M57 234.0H518" stroke="#dce3ea"/>
+<text x="47" y="238.0" text-anchor="end">20k</text>
+<path d="M57 196.0H518" stroke="#dce3ea"/>
+<text x="47" y="200.0" text-anchor="end">40k</text>
+<path d="M57 158.0H518" stroke="#dce3ea"/>
+<text x="47" y="162.0" text-anchor="end">60k</text>
+<path d="M57 120.0H518" stroke="#dce3ea"/>
+<text x="47" y="124.0" text-anchor="end">80k</text>
+<path d="M57 82.0H518" stroke="#dce3ea"/>
+<text x="47" y="86.0" text-anchor="end">100k</text>
+<text x="72" y="295" text-anchor="middle">1</text>
+<text x="157" y="295" text-anchor="middle">2</text>
+<text x="242" y="295" text-anchor="middle">4</text>
+<text x="327" y="295" text-anchor="middle">8</text>
+<text x="412" y="295" text-anchor="middle">16</text>
+<text x="497" y="295" text-anchor="middle">32</text>
+<text x="285" y="318" text-anchor="middle">Workers</text>
+<path d="M316 28h25" stroke="#21628a" stroke-width="3"/>
+<text x="347" y="32" fill="#21628a">blocking</text>
+<polyline points="72,197.95 157,155.80 242,97.61 327,97.80 412,100.31 497,108.52" fill="none" stroke="#21628a" stroke-width="3"/>
+<circle cx="72" cy="197.95" r="4" fill="#21628a"><title>blocking · 1 workers · 38975.53 req/s</title></circle>
+<circle cx="157" cy="155.80" r="4" fill="#21628a"><title>blocking · 2 workers · 61155.31 req/s</title></circle>
+<circle cx="242" cy="97.61" r="4" fill="#21628a"><title>blocking · 4 workers · 91786.22 req/s</title></circle>
+<text x="242" y="85.61" font-weight="700" text-anchor="middle" fill="#21628a">91,786.22</text>
+<circle cx="327" cy="97.80" r="4" fill="#21628a"><title>blocking · 8 workers · 91683.36 req/s</title></circle>
+<circle cx="412" cy="100.31" r="4" fill="#21628a"><title>blocking · 16 workers · 90362.21 req/s</title></circle>
+<circle cx="497" cy="108.52" r="4" fill="#21628a"><title>blocking · 32 workers · 86039.9 req/s</title></circle>
+<path d="M434 28h25" stroke="#c44232" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="465" y="32" fill="#c44232">epoll</text>
+<polyline points="72,127.46 157,112.58 242,121.17 327,112.81 412,126.32 497,126.51" fill="none" stroke="#c44232" stroke-width="3" stroke-dasharray="6 4"/>
+<circle cx="72" cy="127.46" r="4" fill="#c44232"><title>epoll · 1 workers · 76075.49 req/s</title></circle>
+<circle cx="157" cy="112.58" r="4" fill="#c44232"><title>epoll · 2 workers · 83905.42 req/s</title></circle>
+<circle cx="242" cy="121.17" r="4" fill="#c44232"><title>epoll · 4 workers · 79386.5 req/s</title></circle>
+<text x="242" y="142.17" font-weight="700" text-anchor="middle" fill="#c44232">79,386.50</text>
+<circle cx="327" cy="112.81" r="4" fill="#c44232"><title>epoll · 8 workers · 83784.96 req/s</title></circle>
+<circle cx="412" cy="126.32" r="4" fill="#c44232"><title>epoll · 16 workers · 76674.75 req/s</title></circle>
+<circle cx="497" cy="126.51" r="4" fill="#c44232"><title>epoll · 32 workers · 76575.34 req/s</title></circle>
+</g></svg>

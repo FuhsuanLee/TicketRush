@@ -1,0 +1,77 @@
+/* Projection-friendly controls and the offline Linux comparison. */
+.brand { color:var(--ink) }
+.demo-nav,.examples,.worker-options,#workerButtons { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.demo-nav a { color:#52606d; text-decoration:none; padding:8px; font-size:14px }
+.demo-nav a[aria-current=page] { color:var(--red-dark); border-bottom:2px solid var(--red); font-weight:700 }
+.examples { margin:16px 0 10px; font-size:13px }
+.examples button,.actions button,.hero-button { font-size:13px }
+.examples label { display:flex; align-items:center; gap:5px }
+#playbackSpeed,.method,summary { font-size:13px; color:#586472 }
+#upload summary { cursor:pointer; padding:7px 0 }
+#upload .toolbar { grid-template-columns:1.2fr .82fr .72fr .55fr .72fr auto }
+#replay { margin-left:auto; min-width:105px }
+#slowMotion { accent-color:var(--red) }
+.examples [aria-pressed=true],#workerButtons [aria-pressed=true] {
+  background:var(--red-pale); color:var(--red-dark); border-color:#cc6565
+}
+.event-hero { grid-template-columns:minmax(240px, .48fr) 1fr; min-height:0 }
+.poster { min-height:185px }
+.poster-copy { font-size:50px; bottom:40px }
+.poster-footer { bottom:14px }
+.event-copy { padding:20px 30px }
+.event-copy h1 { font-size:30px; margin:6px 0 }
+.event-rule { margin:12px 0 }
+.event-label,.sale-state,.event-meta,.kpi-sub,.kpi-label,.progress-meta,.progress-title,.run-chip,
+.card-head p,.zone-stat-head strong,.zone-stat-head b,.zone-stat-price,.zone-stat-meta,.zone-stat-demand,
+.zone-stat-meta strong,.legend,.chart-foot,.mini-help,.connection-legend,.arrival-legend,.arrival-note,
+.hist-legend,.progress-title strong,.seat-summary,.toast-note,.event,.badge,.compare table,.load-message { font-size:12px }
+.zone-stat-meta,.zone-stat-head,.chart-foot,.legend,.arrival-legend,.connection-legend { flex-wrap:wrap }
+.zone-stat-meta,.zone-stat-head { white-space:normal }
+.card-head h3 { font-size:16px }
+.grid-main { grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr) }
+.zone-stat,.kpi-label,.kpi-sub,.card-head p,.mini-help,.arrival-note,.toast-note,.chart-foot { color:#586472 }
+.kpi-value { font-size:clamp(22px,2.2vw,32px) }
+#scaling { max-width:1120px; margin:auto }
+#scaling h1 { font-size:clamp(24px,3vw,36px); letter-spacing:-.04em; margin:10px 0 }
+#scaling p { line-height:1.6; margin:10px 0 }
+#scaling .eyebrow { color:var(--red-dark); font-size:13px; letter-spacing:.07em }
+.plots { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0 }
+.plots img { width:100%; border:1px solid var(--line); border-radius:14px }
+.selection { padding:20px 26px }
+#workerButtons button { background:white; border:1px solid #d5d8dc; border-radius:6px; padding:7px 12px; color:var(--ink) }
+#comparisonResult { font-size:18px; font-weight:650; padding:4px 0 }
+.table-scroll { overflow-x:auto }
+.selection table { width:100%; border-collapse:collapse; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+.selection td,.selection th { border-bottom:1px solid var(--line); padding:9px }
+.selection th { color:#536273; font-size:13px; background:#f8f8f7 }
+.selection :is(th,td):first-child { text-align:left; font-weight:700 }
+.selection tbody tr:first-child td:first-child { color:#21628a }
+.selection tbody tr:last-child td:first-child { color:#c44232 }
+@media (max-width:980px) {
+  #upload .toolbar { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .grid-main,.plots { grid-template-columns:1fr }
+  .event-copy { padding:16px }
+  .examples { gap:6px }
+  .zone-summary { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (max-width:650px) {
+  .nav { gap:5px }
+  .demo-nav { gap:2px }
+  .demo-nav a { padding:6px 4px; font-size:13px }
+  .event-hero { grid-template-columns:1fr }
+  .event-copy h1 { font-size:22px }
+  .event-label { letter-spacing:0 }
+  .poster,.examples>span:first-child { display:none }
+  .examples button { padding:0 9px }
+  #replay { margin-left:0; min-width:85px }
+  #upload .toolbar { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .selection { padding:14px }
+  #workerButtons { gap:5px }
+  #workerButtons button { padding:6px 10px }
+  #comparisonResult { font-size:16px }
+  .chart-foot,.zone-stat-meta,.zone-stat-demand,.zone-stat-head b { font-size:10px }
+}
+@media print {
+  .examples,#upload,.worker-options { display:none }
+  .plots { grid-template-columns:1fr 1fr }
+}

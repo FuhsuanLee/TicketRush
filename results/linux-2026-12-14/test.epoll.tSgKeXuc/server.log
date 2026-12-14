@@ -1,0 +1,15 @@
+2026-12-14T14:09:35.398 [INFO] pid=850499 worker ready slot=0 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850500 worker ready slot=1 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850501 worker ready slot=2 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850504 worker ready slot=5 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850495 2026-12-14T14:09:35.398 [INFO] pid=850502 worker ready slot=3 io=epoll
+server listening port=30492 workers=8 shm=/ticketrush_1000_30492
+2026-12-14T14:09:35.398 [INFO] pid=850505 worker ready slot=6 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850503 worker ready slot=4 io=epoll
+2026-12-14T14:09:35.398 [INFO] pid=850506 worker ready slot=7 io=epoll
+2026-12-14T14:09:47.610 [WARN] pid=850495 worker replaced slot=0 old=850499 new=850646
+2026-12-14T14:09:47.610 [INFO] pid=850646 worker ready slot=0 io=epoll
+2026-12-14T14:09:47.642 [INFO] pid=850495 graceful shutdown requested
+2026-12-14T14:09:47.642 [INFO] pid=850495 workers reaped
+2026-12-14T14:09:47.642 [INFO] pid=850495 all inventory and seat invariants hold
+2026-12-14T14:09:47.642 [INFO] pid=850495 shared memory removed
