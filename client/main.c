@@ -17,10 +17,10 @@
 
 enum arrival_mode { ARRIVAL_FLASH=0, ARRIVAL_RAMP=1, ARRIVAL_BATCHES=2 };
 typedef struct { pthread_mutex_t mutex; pthread_cond_t cond; unsigned ready, total, batches, mode; uint64_t release_ns,duration_ns; int go; } start_gate;
-typedef struct { uint64_t latency_ns,elapsed_ns,booking_id,total_price,connect_ns,send_ns; uint32_t worker_pid; uint16_t status,zone_id,ticket_count; uint32_t seats[CLIENT_MAX_QTY]; int ok; } sample;
+typedef struct { uint64_t latency_ns,elapsed_ns,booking_id,total_price,connect_ns,send_ns; uint32_t worker_pid; uint16_t status,zone_id,ticket_count,attempts; uint32_t seats[CLIENT_MAX_QTY]; int ok; } sample;
 typedef struct {
     unsigned tid, requests; const char *host,*port,*scenario; uint32_t concert; uint16_t quantity,zone;
-    int export_csv;
+    int export_csv, fallback;
     start_gate *gate; sample *samples; atomic_uint *completed; atomic_uint *connects;
 } worker_arg;
 static const char *status_name(uint16_t s) {
@@ -123,11 +123,18 @@ static void *stress_worker(void *opaque) {
     unsigned session_start = 0;
     int booking = !strcmp(a->scenario, "booking");
     uint8_t payload[12];
+    /* Only simulated buyers opting in accept every price. Try cheaper
+       sections first, then go back up from the preferred price. */
+    uint16_t choices[TR_ZONE_COUNT] = {a->zone};
+    unsigned choice_count = 1;
     if (booking) {
+        if (a->fallback) {
+            for (unsigned z = a->zone + 1; z <= TR_ZONE_COUNT; ++z) choices[choice_count++] = z;
+            for (unsigned z = a->zone; z > 1; --z) choices[choice_count++] = z - 1;
+        }
         trp_put_u32(payload, 100000 + a->tid);
         trp_put_u32(payload + 4, a->concert);
         trp_put_u16(payload + 8, a->quantity);
-        trp_put_u16(payload + 10, a->zone);
     } else {
         trp_put_u32(payload, a->concert);
     }
@@ -144,13 +151,24 @@ static void *stress_worker(void *opaque) {
             trp_packet reply;
             uint64_t start = tr_now_ns();
             row->send_ns = start - gate->release_ns;
-            int rc = exchange(fd, booking ? TRP_BOOK_TICKET : TRP_QUERY_CONCERT,
+            int rc = -1;
+            for (unsigned j = 0; j < choice_count; ++j) {
+                if (booking) trp_put_u16(payload + 10, choices[j]);
+                row->attempts++;
+                rc = exchange(fd, booking ? TRP_BOOK_TICKET : TRP_QUERY_CONCERT,
                               payload, booking ? 12 : 4, &reply);
+                /* Only an explicit inventory rejection permits another order. */
+                if (rc < 0 || (reply.status != TRP_SOLD_OUT &&
+                               reply.status != TRP_INSUFFICIENT_TICKETS)) break;
+            }
             uint64_t finish = tr_now_ns();
             row->latency_ns = finish - start;
             row->elapsed_ns = finish - gate->release_ns;
             if (rc == 0 && reply.status == TRP_SUCCESS &&
                 reply.payload_length != (booking ? 36u + 4u * a->quantity : 24u)) rc = -1;
+            if (rc == 0 && booking && reply.status == TRP_SUCCESS &&
+                (trp_get_u16(reply.payload + 16) != choices[row->attempts - 1] ||
+                 trp_get_u16(reply.payload + 18) != a->quantity)) rc = -1;
             if (rc < 0) {
                 /* A lost response may already represent a committed booking. */
                 close(fd);
@@ -159,6 +177,7 @@ static void *stress_worker(void *opaque) {
                 row->status = reply.status;
                 row->ok = reply.status == TRP_SUCCESS;
                 if (row->ok && booking) {
+                    row->zone_id = trp_get_u16(reply.payload + 16);
                     row->booking_id = trp_get_u64(reply.payload);
                     row->total_price = trp_get_u64(reply.payload + 20);
                     row->ticket_count = a->quantity;
@@ -194,7 +213,7 @@ static const sample *sample_order_source;
 static int cmp_sample_index(const void *a,const void *b) { size_t x=*(const size_t*)a,y=*(const size_t*)b; uint64_t tx=sample_order_source[x].elapsed_ns,ty=sample_order_source[y].elapsed_ns; if(tx!=ty) return (tx>ty)-(tx<ty); return (x>y)-(x<y); }
 static const char *arrival_name(unsigned mode) { return mode==ARRIVAL_RAMP?"ramp":mode==ARRIVAL_BATCHES?"batches":"flash"; }
 static void usage(const char *p) {
-    fprintf(stderr,"Usage: %s --host HOST --port PORT --interactive | --monitor [--once]\n       %s --host HOST --port PORT --stress --threads N --requests N --concert ID --quantity N [--zone 1..4 | --zone-mix P1,P2,P3,P4] [--arrival flash|ramp|batches --duration SECONDS --batches N] --scenario booking|query [--csv FILE]\n",p,p);
+    fprintf(stderr,"Usage: %s --host HOST --port PORT --interactive | --monitor [--once]\n       %s --host HOST --port PORT --stress --threads N --requests N --concert ID --quantity N [--zone 1..4 | --zone-mix P1,P2,P3,P4] [--fallback] [--arrival flash|ramp|batches --duration SECONDS --batches N] --scenario booking|query [--csv FILE]\n",p,p);
 }
 static int parse_zone_mix(const char *text,unsigned mix[TR_ZONE_COUNT]) {
     unsigned total=0; int consumed=0;
@@ -358,7 +377,7 @@ static int interactive(const char *host,const char *port) {
     trp_packet r; exchange(fd,TRP_DISCONNECT,NULL,0,&r); close(fd); return 0;
 }
 int main(int argc,char **argv) {
-    const char *host="127.0.0.1",*port="8080",*scenario="booking",*csv=NULL; unsigned threads=100,requests=1,concert=2,quantity=1,zone=0,zone_mix[TR_ZONE_COUNT]={25,25,25,25},arrival=ARRIVAL_FLASH,batches=10; uint64_t duration_ns=UINT64_C(10000000000); int once=0,mode=0,mix_set=0,batches_set=0,duration_set=0;
+    const char *host="127.0.0.1",*port="8080",*scenario="booking",*csv=NULL; unsigned threads=100,requests=1,concert=2,quantity=1,zone=0,zone_mix[TR_ZONE_COUNT]={25,25,25,25},arrival=ARRIVAL_FLASH,batches=10; uint64_t duration_ns=UINT64_C(10000000000); int fallback=0,once=0,mode=0,mix_set=0,batches_set=0,duration_set=0;
     for(int i=1;i<argc;i++) {
         if(!strcmp(argv[i],"--host")&&i+1<argc) host=argv[++i]; else if(!strcmp(argv[i],"--port")&&i+1<argc) port=argv[++i];
         else if(!strcmp(argv[i],"--monitor")) mode=3;
@@ -366,12 +385,14 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--interactive")) mode=1; else if(!strcmp(argv[i],"--stress")) mode=2;
         else if(!strcmp(argv[i],"--threads")&&i+1<argc) threads=(unsigned)strtoul(argv[++i],NULL,10); else if(!strcmp(argv[i],"--requests")&&i+1<argc) requests=(unsigned)strtoul(argv[++i],NULL,10);
         else if(!strcmp(argv[i],"--concert")&&i+1<argc) concert=(unsigned)strtoul(argv[++i],NULL,10); else if(!strcmp(argv[i],"--quantity")&&i+1<argc) quantity=(unsigned)strtoul(argv[++i],NULL,10); else if(!strcmp(argv[i],"--zone")&&i+1<argc) zone=(unsigned)strtoul(argv[++i],NULL,10);
+        else if(!strcmp(argv[i],"--fallback")) fallback=1;
         else if(!strcmp(argv[i],"--zone-mix")&&i+1<argc) { if(parse_zone_mix(argv[++i],zone_mix)<0) { fprintf(stderr,"--zone-mix needs four comma-separated percentages adding to 100 (example: 60,20,15,5)\n"); return 2; } mix_set=1; }
         else if(!strcmp(argv[i],"--arrival")&&i+1<argc) { const char *value=argv[++i]; if(!strcmp(value,"flash")) arrival=ARRIVAL_FLASH; else if(!strcmp(value,"ramp")) arrival=ARRIVAL_RAMP; else if(!strcmp(value,"batches")) arrival=ARRIVAL_BATCHES; else { fprintf(stderr,"--arrival must be flash, ramp, or batches\n"); return 2; } }
         else if(!strcmp(argv[i],"--duration")&&i+1<argc) { const char *value=argv[++i]; char *end=NULL; errno=0; double seconds=strtod(value,&end); if(errno||end==value||*end||!isfinite(seconds)||seconds<=0.0||seconds>3600.0) { fprintf(stderr,"--duration must be a number greater than 0 and at most 3600 seconds\n"); return 2; } duration_ns=(uint64_t)(seconds*1e9); if(!duration_ns) { fprintf(stderr,"--duration is below the clock resolution\n"); return 2; } duration_set=1; }
         else if(!strcmp(argv[i],"--batches")&&i+1<argc) { batches=(unsigned)strtoul(argv[++i],NULL,10); batches_set=1; }
         else if(!strcmp(argv[i],"--scenario")&&i+1<argc) scenario=argv[++i]; else if(!strcmp(argv[i],"--csv")&&i+1<argc) csv=argv[++i]; else { usage(argv[0]); return 2; }
     }
+    if (fallback && (mode != 2 || strcmp(scenario, "booking"))) { usage(argv[0]); return 2; }
     if (mode == 3) return monitor(host, port, once);
     if (once) { usage(argv[0]); return 2; }
     if(mode==1) return interactive(host,port);
@@ -389,17 +410,20 @@ int main(int argc,char **argv) {
     }
     start_gate gate={.mutex=PTHREAD_MUTEX_INITIALIZER,.cond=PTHREAD_COND_INITIALIZER,.total=threads,.batches=batches,.mode=arrival,.duration_ns=duration_ns}; atomic_uint completed=0,connects=0; unsigned created=0;
     uint64_t begin=tr_now_ns();
-    for(unsigned i=0;i<threads;i++) { uint16_t thread_zone=zone_assignment[i]; args[i]=(worker_arg){.tid=i,.export_csv=csv!=NULL,.requests=requests,.host=host,.port=port,.scenario=scenario,.concert=concert,.quantity=(uint16_t)quantity,.zone=thread_zone,.gate=&gate,.samples=samples,.completed=&completed,.connects=&connects}; if(pthread_create(&ids[i],NULL,stress_worker,&args[i])!=0) break; created++; }
+    for(unsigned i=0;i<threads;i++) { uint16_t thread_zone=zone_assignment[i]; args[i]=(worker_arg){.tid=i,.fallback=fallback,.export_csv=csv!=NULL,.requests=requests,.host=host,.port=port,.scenario=scenario,.concert=concert,.quantity=(uint16_t)quantity,.zone=thread_zone,.gate=&gate,.samples=samples,.completed=&completed,.connects=&connects}; if(pthread_create(&ids[i],NULL,stress_worker,&args[i])!=0) break; created++; }
     pthread_mutex_lock(&gate.mutex); while(gate.ready<created) pthread_cond_wait(&gate.cond,&gate.mutex); gate.total=created; if(gate.batches>created) gate.batches=created; gate.release_ns=tr_now_ns(); gate.go=1; pthread_cond_broadcast(&gate.cond); pthread_mutex_unlock(&gate.mutex);
     for(unsigned i=0;i<created;i++) pthread_join(ids[i],NULL);
     uint64_t elapsed=tr_now_ns()-begin; size_t done=(size_t)created*requests; uint64_t *lat=calloc(done?done:1,sizeof(*lat)); size_t *order=calloc(done?done:1,sizeof(*order)); unsigned success=0,sold=0,other=0; FILE *out=csv?fopen(csv,"w"):NULL;
     if(!lat||!order) { perror("calloc samples order"); if(out) fclose(out); free(order); free(lat); free(samples); free(ids); free(args); return 1; }
     if(csv&&!out) perror("open CSV");
-    if(out) fputs("thread,request,concert_id,zone_id,status,latency_us,elapsed_ms,run_elapsed_ms,arrival_mode,success,booking_id,ticket_count,seat_ids,total_price,scenario,connect_ms,send_ms,worker_pid\n",out);
+    if(out) fprintf(out,"thread,request,concert_id,zone_id,status,latency_us,elapsed_ms,run_elapsed_ms,arrival_mode,success,booking_id,ticket_count,seat_ids,total_price,scenario,connect_ms,send_ms,worker_pid%s\n", fallback ? ",preferred_zone_id,attempts" : "");
     for(size_t i=0;i<done;i++) { if(samples[i].status==TRP_SUCCESS) success++; else if(samples[i].status==TRP_SOLD_OUT||samples[i].status==TRP_INSUFFICIENT_TICKETS) sold++; else other++; lat[i]=samples[i].latency_ns; order[i]=i; }
     sample_order_source=samples; qsort(order,done,sizeof(*order),cmp_sample_index);
-    if(out) for(size_t i=0;i<done;i++) { size_t idx=order[i]; sample *s=&samples[idx]; fprintf(out,"%zu,%zu,%u,%u,%s,%.3f,%.3f,%.3f,%s,%d,%" PRIu64 ",%u,\"",idx/requests,idx%requests,concert,s->zone_id,status_name(s->status),s->latency_ns/1000.0,s->elapsed_ns/1e6,elapsed/1e6,arrival_name(arrival),s->ok,s->booking_id,s->ticket_count); for(uint16_t k=0;k<s->ticket_count;k++) fprintf(out,"%s%u",k?";":"",s->seats[k]); fprintf(out,"\",%" PRIu64 ",%s,%.6f,%.6f,%u\n", s->total_price, scenario,
-            s->connect_ns / 1e6, s->send_ns / 1e6, s->worker_pid); }
+    if(out) for(size_t i=0;i<done;i++) { size_t idx=order[i]; sample *s=&samples[idx]; fprintf(out,"%zu,%zu,%u,%u,%s,%.3f,%.3f,%.3f,%s,%d,%" PRIu64 ",%u,\"",idx/requests,idx%requests,concert,s->zone_id,status_name(s->status),s->latency_ns/1000.0,s->elapsed_ns/1e6,elapsed/1e6,arrival_name(arrival),s->ok,s->booking_id,s->ticket_count); for(uint16_t k=0;k<s->ticket_count;k++) fprintf(out,"%s%u",k?";":"",s->seats[k]); fprintf(out,"\",%" PRIu64 ",%s,%.6f,%.6f,%u", s->total_price, scenario,
+            s->connect_ns / 1e6, s->send_ns / 1e6, s->worker_pid);
+        if (fallback) fprintf(out, ",%u,%u", zone_assignment[idx/requests], s->attempts);
+        fputc('\n', out);
+    }
     int csv_failed = csv && !out;
     if (out) {
         csv_failed = ferror(out);
@@ -408,8 +432,17 @@ int main(int argc,char **argv) {
     }
     qsort(lat,done,sizeof(*lat),cmp_u64); uint64_t sum=0; for(size_t i=0;i<done;i++) sum+=lat[i]; double seconds=elapsed/1e9;
     printf("stress scenario=%s threads=%u requests/thread=%u connections=%u completed=%u arrival=%s",scenario,created,requests,atomic_load(&connects),atomic_load(&completed),arrival_name(arrival)); if(arrival!=ARRIVAL_FLASH) printf(" duration=%.3fs",duration_ns/1e9); putchar('\n');
-    if(!strcmp(scenario,"booking")) { unsigned actual[TR_ZONE_COUNT]={0}; for(unsigned i=0;i<created;i++) actual[zone_assignment[i]-1]++; printf("zone_users VIP=%u Red=%u Yellow=%u Stand=%u%s\n",actual[0],actual[1],actual[2],actual[3],zone?" (fixed zone)":""); }
-    printf("success=%u sold_out=%u other=%u elapsed=%.3fs throughput=%.2f req/s avg=%.2fms p50=%.2fms p95=%.2fms p99=%.2fms\n",success,sold,other,seconds,seconds?done/seconds:0,done?(sum/done)/1e6:0,done?lat[(done-1)*50/100]/1e6:0,done?lat[(done-1)*95/100]/1e6:0,done?lat[(done-1)*99/100]/1e6:0);
+    if(!strcmp(scenario,"booking")) { unsigned actual[TR_ZONE_COUNT]={0}; for(unsigned i=0;i<created;i++) actual[zone_assignment[i]-1]++; printf("zone_users VIP=%u Red=%u Yellow=%u Stand=%u%s\n",actual[0],actual[1],actual[2],actual[3],zone?(fallback?" (preferred zone)":" (fixed zone)"):""); }
+    if (fallback) {
+        unsigned attempts = 0, switched = 0;
+        for (size_t i = 0; i < done; ++i) {
+            attempts += samples[i].attempts;
+            if (samples[i].ok && samples[i].attempts > 1) ++switched;
+        }
+        printf("fallback=on attempts=%u first_choice=%u switched=%u\n",
+               attempts, success - switched, switched);
+    }
+    printf("success=%u sold_out=%u other=%u elapsed=%.3fs throughput=%.2f %s avg=%.2fms p50=%.2fms p95=%.2fms p99=%.2fms\n",success,sold,other,seconds,seconds?done/seconds:0,fallback?"outcomes/s":"req/s",done?(sum/done)/1e6:0,done?lat[(done-1)*50/100]/1e6:0,done?lat[(done-1)*95/100]/1e6:0,done?lat[(done-1)*99/100]/1e6:0);
     if (created != threads) fprintf(stderr, "Only %u of %u threads started\n", created, threads);
     free(order); free(lat); free(samples); free(ids); free(args);
     return other || csv_failed || created != threads || atomic_load(&connects) != threads ? 1 : 0;

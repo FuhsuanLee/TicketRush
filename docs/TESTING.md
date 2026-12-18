@@ -76,6 +76,10 @@ For a deliberately uneven demand scenario, run 100 booking users with 60% VIP, 2
 
 The client reports the actual user count assigned to each zone (`60/20/15/5` for 100 threads). With a fresh 50-ticket Taylor Swift inventory, expected outcomes by zone are 6/6 VIP sold, 9/9 Red sold, 15/15 Yellow sold, and 5/20 Stand sold. The dashboard CSV summary then shows 54 VIP, 11 Red, 0 Yellow, and 0 Stand sold-out requests, with 15 Stand tickets remaining.
 
+Repeat on fresh inventory with `--fallback` appended to the booking command and a separate CSV. Each buyer tries the preferred zone, then cheaper zones, then progressively higher prices above the initial price. No zone is repeated. Only `SOLD_OUT` and `INSUFFICIENT_TICKETS` permit a new attempt. All tickets in a single order must fit in one zone. For 100 one-ticket buyers accepting all prices, both Linux integration modes check 50 distinct seats, 50 final sold-out results, per-seat prices and inventory consistency.
+
+With fallback enabled, `preferred_zone_id` is the initial choice, `zone_id` the actual zone on success or initial choice on failure, and `attempts` counts booking attempts. Each CSV row is one final outcome. Latency starts at the first attempt and includes all switches. Throughput is completed outcomes per second. The server monitor counts individual operations, including intermediate refusals. The worker HELLO is outside that operations counter. See [the local replay evidence](../results/README.md).
+
 To compare a simultaneous opening rush with a gradual arrival profile, restart the server to reset inventory and run:
 
 ```sh

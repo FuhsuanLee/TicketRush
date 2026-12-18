@@ -1,0 +1,13 @@
+2026-12-16T10:23:35.568 [INFO] pid=25156 worker ready slot=0 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25157 worker ready slot=1 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25158 worker ready slot=2 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25159 worker ready slot=3 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25160 worker ready slot=4 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25161 worker ready slot=5 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25162 worker ready slot=6 io=blocking
+2026-12-16T10:23:35.569 [INFO] pid=25155 server listening port=54699 workers=8 shm=anonymous
+2026-12-16T10:23:35.569 [INFO] pid=25163 worker ready slot=7 io=blocking
+2026-12-16T10:23:35.901 [INFO] pid=25155 graceful shutdown requested
+2026-12-16T10:23:35.901 [INFO] pid=25155 workers reaped
+2026-12-16T10:23:35.902 [INFO] pid=25155 all inventory and seat invariants hold
+2026-12-16T10:23:35.902 [INFO] pid=25155 shared memory removed

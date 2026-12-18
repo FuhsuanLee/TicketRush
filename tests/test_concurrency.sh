@@ -102,6 +102,40 @@ mix=$(./bin/client --host 127.0.0.1 --port "$port" --stress --threads 100 --conc
 echo "$mix"
 grep -q 'success=35 sold_out=65 other=0' <<<"$mix"
 stop_server
+# Same preferences on fresh inventory, this time allowing alternate prices.
+log="$run_dir/fallback.log"
+start_server
+fallback=$(./bin/client --port "$port" --stress --threads 100 --concert 2 \
+    --zone-mix 60,20,15,5 --fallback --csv "$run_dir/fallback_100.csv")
+echo "$fallback"
+grep -q 'connections=100 completed=100' <<<"$fallback"
+grep -q 'success=50 sold_out=50 other=0' <<<"$fallback"
+awk -F, '
+    NR == 1 { if ($19 != "preferred_zone_id" || $20 != "attempts") exit 1; next }
+    seen_user[$1]++ || $20 < 1 || $20 > 4 { exit 1 }
+    { first[$19]++; attempts += $20 }
+    $5 == "SOLD_OUT" { if ($20 != 4 || $10 != 0) exit 1; next }
+    {
+        gsub(/"/, "", $13)
+        if ($5 != "SUCCESS" || $10 != 1 || $12 != 1 || $13+0 < 1 || $13+0 > 50 ||
+            seen_seat[$13]++ || seen_booking[$11]++) exit 1
+        zone = ($13+0 <= 6 ? 1 : $13+0 <= 15 ? 2 : $13+0 <= 30 ? 3 : 4)
+        if ($4 != zone || $14 != 7800 - 1000*zone || (($19 == $4) != ($20 == 1))) exit 1
+        wins++
+    }
+    END {
+        if (NR != 101 || wins != 50 || first[1] != 60 || first[2] != 20 ||
+            first[3] != 15 || first[4] != 5) exit 1
+        print attempts
+    }
+' "$run_dir/fallback_100.csv" > "$run_dir/attempts.txt"
+attempts=$(cat "$run_dir/attempts.txt")
+grep -q "fallback=on attempts=$attempts " <<<"$fallback"
+snapshot=$(monitor)
+grep -q 'inventory=PASS' <<<"$snapshot"
+grep -q "bookings=50 cancellations=0 sold_out=$((attempts-50)) operations=$attempts " <<<"$snapshot"
+stop_server
+echo 'PASS: fallback filled all four zones with 50 distinct seats'
 if [[ "$mode" == epoll ]]; then
     log="$run_dir/single_worker.log"
     start_server --workers 1
